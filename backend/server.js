@@ -95,7 +95,9 @@ function verifyToken(token) {
   const expectedSignature = crypto.createHmac('sha256', secret)
     .update(`${b64Header}.${b64Payload}`)
     .digest('base64url');
-  if (signature !== expectedSignature) return null;
+  const sigBuf = Buffer.from(signature);
+  const expectedBuf = Buffer.from(expectedSignature);
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
   try {
     const payload = JSON.parse(Buffer.from(b64Payload, 'base64url').toString('utf8'));
     if (payload.exp && Date.now() > payload.exp) return null;
@@ -197,7 +199,7 @@ function generateOrderNumber(offset = 0) {
 }
 
 // Endpoint to get next Order ID for active cart
-app.get('/api/orders/next-id', (req, res) => {
+app.get('/api/orders/next-id', requireAuth, (req, res) => {
   try {
     const slot = Number(req.query.slot) || 0;
     const nextId = generateOrderNumber(slot);
@@ -208,7 +210,7 @@ app.get('/api/orders/next-id', (req, res) => {
 });
 
 // Endpoint for the 3 quick widgets: Previous 3 orders, Frequent 3-5 items, Out of stock items
-app.get('/api/dashboard/widgets', (req, res) => {
+app.get('/api/dashboard/widgets', requireAuth, (req, res) => {
   try {
     // 1: Previous 3 orders
     const recentOrders = db.prepare(`
@@ -459,7 +461,7 @@ app.post('/api/settings', sensitiveActionLimiter, requireManagerRole, (req, res)
 });
 
 // ----------------- PRODUCTS API -----------------
-app.get('/api/products', (req, res) => {
+app.get('/api/products', requireAuth, (req, res) => {
   try {
     const { q, category, low_stock } = req.query;
     let query = `
@@ -494,7 +496,7 @@ app.get('/api/products', (req, res) => {
   }
 });
 
-app.get('/api/products/categories', (req, res) => {
+app.get('/api/products/categories', requireAuth, (req, res) => {
   try {
     const categories = db.prepare('SELECT DISTINCT category FROM products WHERE COALESCE(is_active, 1) = 1 ORDER BY category ASC').all();
     res.json(categories.map(c => c.category));
@@ -679,7 +681,7 @@ app.post('/api/inventory/stock-in', sensitiveActionLimiter, requireManagerRole, 
   }
 });
 
-app.get('/api/suppliers', (req, res) => {
+app.get('/api/suppliers', requireAuth, (req, res) => {
   try {
     const suppliers = db.prepare(`
       SELECT DISTINCT name FROM (
@@ -695,7 +697,7 @@ app.get('/api/suppliers', (req, res) => {
   }
 });
 
-app.post('/api/suppliers', (req, res) => {
+app.post('/api/suppliers', sensitiveActionLimiter, requireAuth, (req, res) => {
   try {
     const { name, phone } = req.body;
     if (!name || name.trim() === '') {
@@ -718,7 +720,7 @@ app.post('/api/suppliers', (req, res) => {
   }
 });
 
-app.get('/api/inventory/logs', (req, res) => {
+app.get('/api/inventory/logs', requireAuth, (req, res) => {
   try {
     const logs = db.prepare(`
       SELECT l.*, p.name as product_name, p.unit, p.barcode
@@ -734,7 +736,7 @@ app.get('/api/inventory/logs', (req, res) => {
 });
 
 // ----------------- ORDERS / BILLING API -----------------
-app.post('/api/orders', sensitiveActionLimiter, (req, res) => {
+app.post('/api/orders', sensitiveActionLimiter, requireAuth, (req, res) => {
   try {
     const { items, customer_name, customer_phone, payment_method, payment_status, upi_reference, cashier_notes } = req.body;
 
@@ -947,7 +949,7 @@ app.post('/api/orders', sensitiveActionLimiter, (req, res) => {
   }
 });
 
-app.get('/api/orders', (req, res) => {
+app.get('/api/orders', requireAuth, (req, res) => {
   try {
     const { q, date, payment_method, limit } = req.query;
     let query = `
@@ -994,7 +996,7 @@ app.get('/api/orders', (req, res) => {
   }
 });
 
-app.get('/api/orders/:id', (req, res) => {
+app.get('/api/orders/:id', requireAuth, (req, res) => {
   try {
     const { id } = req.params;
     const order = db.prepare(`
@@ -1665,7 +1667,7 @@ app.get('/api/analytics', requireManagerRole, (req, res) => {
 });
 
 // Update order payment status (e.g. Udhaar / Credit settlement)
-app.patch('/api/orders/:id/status', (req, res) => {
+app.patch('/api/orders/:id/status', sensitiveActionLimiter, requireAuth, (req, res) => {
   try {
     const { id } = req.params;
     const { payment_status, payment_method, upi_reference } = req.body;
@@ -1745,15 +1747,33 @@ app.delete('/api/orders/:id', sensitiveActionLimiter, requireManagerPin, (req, r
 // ----------------- DATABASE BACKUP & RESTORE API -----------------
 app.get('/api/backup/download', requireManagerPin, (req, res) => {
   try {
-    const dbPath = path.resolve(__dirname, 'retail_pos.db');
-    if (!fs.existsSync(dbPath)) {
-      return res.status(404).json({ error: 'Database file not found on server' });
-    }
     const dateStr = getTodayISTDateStr();
-    res.setHeader('Content-Disposition', `attachment; filename="mani_devi_retail_backup_${dateStr}.db"`);
-    res.setHeader('Content-Type', 'application/vnd.sqlite3');
-    const fileStream = fs.createReadStream(dbPath);
-    fileStream.pipe(res);
+    const backupFilename = `mani_devi_retail_backup_${dateStr}.db`;
+    const backupPath = path.resolve(__dirname, backupFilename);
+
+    // Use SQLite's built-in backup API for a safe, consistent snapshot
+    // This checkpoints WAL and creates a clean copy even during active writes
+    db.backup(backupPath)
+      .then(() => {
+        res.setHeader('Content-Disposition', `attachment; filename="${backupFilename}"`);
+        res.setHeader('Content-Type', 'application/vnd.sqlite3');
+        const fileStream = fs.createReadStream(backupPath);
+        fileStream.on('end', () => {
+          // Clean up temporary backup file after download completes
+          fs.unlink(backupPath, () => {});
+        });
+        fileStream.pipe(res);
+      })
+      .catch((err) => {
+        // Fallback: direct file copy if backup API fails
+        const srcPath = path.resolve(__dirname, 'retail_pos.db');
+        if (!fs.existsSync(srcPath)) {
+          return res.status(404).json({ error: 'Database file not found on server' });
+        }
+        res.setHeader('Content-Disposition', `attachment; filename="${backupFilename}"`);
+        res.setHeader('Content-Type', 'application/vnd.sqlite3');
+        fs.createReadStream(srcPath).pipe(res);
+      });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

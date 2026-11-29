@@ -7,7 +7,7 @@ export default {
   theme: {
     extend: {
       colors: {
-        dmart: {
+        store: {
           green: '#007A3D',
           darkgreen: '#00582B',
           lightgreen: '#E8F5E9',
