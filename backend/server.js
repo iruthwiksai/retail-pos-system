@@ -352,6 +352,81 @@ app.post('/api/auth/verify-manager-pin', sensitiveActionLimiter, (req, res) => {
   }
 });
 
+// Shared helper to validate Admin & Staff 6-digit PIN updates (Admin-only)
+function validatePinUpdates({ currentPassword, newManagerPin, newCashierPin }) {
+  const configuredManagerRow = db.prepare("SELECT value FROM settings WHERE key = 'manager_pin'").get();
+  const configuredCashierRow = db.prepare("SELECT value FROM settings WHERE key = 'cashier_pin'").get();
+  const currentManagerPin = configuredManagerRow?.value || '123456';
+  const currentCashierPin = configuredCashierRow?.value || '000000';
+
+  if (!currentPassword || currentPassword !== currentManagerPin) {
+    return { status: 401, error: 'Current Admin/Owner 6-digit password is required and must be correct.' };
+  }
+
+  let cleanManagerPin;
+  if (newManagerPin !== undefined) {
+    cleanManagerPin = String(newManagerPin).trim();
+    if (!/^\d{6}$/.test(cleanManagerPin)) {
+      return { status: 400, error: 'Admin/Owner password must be strictly 6 numeric digits.' };
+    }
+  }
+
+  let cleanCashierPin;
+  if (newCashierPin !== undefined) {
+    cleanCashierPin = String(newCashierPin).trim();
+    if (!/^\d{6}$/.test(cleanCashierPin)) {
+      return { status: 400, error: 'Staff password must be strictly 6 numeric digits.' };
+    }
+  }
+
+  const effectiveManagerPin = cleanManagerPin ?? currentManagerPin;
+  const effectiveCashierPin = cleanCashierPin ?? currentCashierPin;
+  if (effectiveManagerPin === effectiveCashierPin) {
+    return { status: 400, error: 'Admin password and Staff password cannot be the same 6 digits.' };
+  }
+
+  return { cleanManagerPin, cleanCashierPin };
+}
+
+// Admin-only endpoint to change Admin (Owner) and/or Staff 6-digit passwords
+app.post('/api/auth/change-pins', sensitiveActionLimiter, requireManagerRole, (req, res) => {
+  try {
+    const { current_password, new_manager_pin, new_cashier_pin } = req.body || {};
+    const hasManagerChange = new_manager_pin !== undefined && String(new_manager_pin).trim() !== '';
+    const hasCashierChange = new_cashier_pin !== undefined && String(new_cashier_pin).trim() !== '';
+
+    if (!hasManagerChange && !hasCashierChange) {
+      return res.status(400).json({ error: 'Please enter a new 6-digit Admin password and/or Staff password.' });
+    }
+
+    const validation = validatePinUpdates({
+      currentPassword: (current_password || '').toString().trim(),
+      newManagerPin: hasManagerChange ? new_manager_pin : undefined,
+      newCashierPin: hasCashierChange ? new_cashier_pin : undefined
+    });
+    if (validation.error) {
+      return res.status(validation.status).json({ error: validation.error });
+    }
+
+    const upsertStmt = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+    db.transaction(() => {
+      if (validation.cleanManagerPin) upsertStmt.run('manager_pin', validation.cleanManagerPin);
+      if (validation.cleanCashierPin) upsertStmt.run('cashier_pin', validation.cleanCashierPin);
+    })();
+
+    const updatedRoles = [];
+    if (validation.cleanManagerPin) updatedRoles.push('Admin');
+    if (validation.cleanCashierPin) updatedRoles.push('Staff');
+
+    res.json({
+      success: true,
+      message: `${updatedRoles.join(' & ')} password updated successfully.`
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Logout
 app.post('/api/auth/logout', (req, res) => {
   res.json({ success: true, message: 'Logged out successfully' });
@@ -397,18 +472,20 @@ app.post('/api/settings', sensitiveActionLimiter, requireManagerRole, (req, res)
       return res.status(400).json({ error: 'Invalid settings body' });
     }
 
-    // Require current password when modifying Manager PIN or Staff PIN
+    // Require current password and validate PINs when modifying Manager PIN or Staff PIN
     const isChangingPassword = req.body.manager_pin !== undefined || req.body.cashier_pin !== undefined;
     if (isChangingPassword) {
       const currentPassword = (req.body.current_password || req.headers['x-current-password'] || '').toString().trim();
-      const configuredPinRow = db.prepare("SELECT value FROM settings WHERE key = 'manager_pin'").get();
-      const configuredPin = configuredPinRow?.value || '123456';
-
-      if (!currentPassword || currentPassword !== configuredPin) {
-        return res.status(401).json({
-          error: 'Current Owner Password is required and must be correct to change passwords.'
-        });
+      const validation = validatePinUpdates({
+        currentPassword,
+        newManagerPin: req.body.manager_pin,
+        newCashierPin: req.body.cashier_pin
+      });
+      if (validation.error) {
+        return res.status(validation.status).json({ error: validation.error });
       }
+      if (validation.cleanManagerPin) req.body.manager_pin = validation.cleanManagerPin;
+      if (validation.cleanCashierPin) req.body.cashier_pin = validation.cleanCashierPin;
     }
 
     // Validate UPI ID format if provided
@@ -417,22 +494,6 @@ app.post('/api/settings', sensitiveActionLimiter, requireManagerRole, (req, res)
       const upiRegex = /^[\w.\-_]{2,256}@[a-zA-Z]{2,64}$/;
       if (!upiRegex.test(upiStr)) {
         return res.status(400).json({ error: 'Invalid UPI ID format. Expected format: name@bank (e.g. shop@okaxis or 9876543210@upi)' });
-      }
-    }
-
-    // Validate Manager PIN if updated (strictly 6 digits)
-    if (req.body.manager_pin) {
-      const pinStr = String(req.body.manager_pin).trim();
-      if (!/^\d{6}$/.test(pinStr)) {
-        return res.status(400).json({ error: 'Owner Password must be strictly 6 digits (e.g. 123456)' });
-      }
-    }
-
-    // Validate Cashier PIN if updated (strictly 6 digits)
-    if (req.body.cashier_pin) {
-      const pinStr = String(req.body.cashier_pin).trim();
-      if (!/^\d{6}$/.test(pinStr)) {
-        return res.status(400).json({ error: 'Staff Password must be strictly 6 digits (e.g. 000000)' });
       }
     }
 

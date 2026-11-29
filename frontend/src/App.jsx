@@ -88,6 +88,7 @@ export default function App() {
   const [isReceiptOpen, setIsReceiptOpen] = useState(false);
   const [currentReceiptOrder, setCurrentReceiptOrder] = useState(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState('store');
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
 
   const isManager = currentUser?.role === 'manager';
@@ -330,7 +331,14 @@ export default function App() {
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         settings={settings}
-        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenSettings={() => {
+          setSettingsTab('store');
+          setIsSettingsOpen(true);
+        }}
+        onOpenPasswords={() => {
+          setSettingsTab('passwords');
+          setIsSettingsOpen(true);
+        }}
         currentUser={currentUser}
         onLogout={handleLogout}
       />
@@ -412,6 +420,7 @@ export default function App() {
             onClose={() => setIsSettingsOpen(false)}
             settings={settings}
             onSaveSettings={handleSaveSettings}
+            initialTab={settingsTab}
           />
         </Suspense>
       )}
