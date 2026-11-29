@@ -28,7 +28,12 @@ import {
   Search,
   ArrowRight,
   Sparkles,
-  Phone
+  Phone,
+  Check,
+  X,
+  Wallet,
+  Banknote,
+  QrCode
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -45,7 +50,8 @@ import {
   PieChart,
   Pie,
   Cell,
-  ReferenceLine
+  ReferenceLine,
+  Legend
 } from 'recharts';
 
 export default function Analytics({ settings = {}, onGoToPos }) {
@@ -55,9 +61,16 @@ export default function Analytics({ settings = {}, onGoToPos }) {
   const [customEnd, setCustomEnd] = useState('');
   const [metricToggle, setMetricToggle] = useState('revenue'); // 'revenue', 'bills'
   const [udhaarSearch, setUdhaarSearch] = useState('');
+  const [productSortBy, setProductSortBy] = useState('revenue'); // 'revenue', 'qty', 'profit', 'margin'
   const [analyticsData, setAnalyticsData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  // Udhaar direct settlement modal state
+  const [settleModalCust, setSettleModalCust] = useState(null);
+  const [settlePaymentMethod, setSettlePaymentMethod] = useState('CASH');
+  const [isSettling, setIsSettling] = useState(false);
+  const [settleFeedback, setSettleFeedback] = useState(null);
 
   const currency = settings.currency_symbol || '₹';
   const storeName = settings.store_name || 'Mani Devi General Store';
@@ -101,37 +114,60 @@ export default function Analytics({ settings = {}, onGoToPos }) {
     return () => controller.abort();
   }, [period, customStart, customEnd]);
 
-  // Export CSV summary
+  // Export comprehensive CSV report with UTF-8 BOM
   const exportSummaryCSV = () => {
     if (!analyticsData) return;
-    const { summary, todayAtAGlance } = analyticsData;
-    const rows = [
-      ['Metric', 'Value'],
-      ['Store Name', storeName],
-      ['Report Period', analyticsData.periodLabel || period],
-      ['Export Date', new Date().toLocaleString('en-IN')],
-      ['Total Paid Revenue', `${summary.total_revenue}`],
-      ['Total Gross Profit', `${summary.gross_profit}`],
-      ['Profit Margin %', `${summary.profit_margin}%`],
-      ['Total Bills', `${summary.total_orders}`],
-      ['Average Order Value', `${summary.avg_order_value}`],
-      ['Total Items Sold', `${summary.total_items_sold}`],
-      ['Customer Savings Given', `${summary.total_savings}`],
-      ['Today Revenue', `${todayAtAGlance.today_revenue}`],
-      ['Today Bills', `${todayAtAGlance.today_orders}`],
-      ['Today Cash', `${todayAtAGlance.today_cash}`],
-      ['Today UPI', `${todayAtAGlance.today_upi}`],
-      ['Today Udhaar', `${todayAtAGlance.today_udhaar_amount}`]
-    ];
+    const { summary, todayAtAGlance, salesTrend, topProducts } = analyticsData;
+    const cashDrawer = todayAtAGlance?.cashDrawer || {};
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + rows.map((e) => e.join(',')).join('\n');
-    const encodedUri = encodeURI(csvContent);
+    let csv = '\uFEFF'; // UTF-8 BOM for Microsoft Excel compatibility
+    csv += '=== STORE BUSINESS REPORT ===\r\n';
+    csv += `Store Name,${storeName}\r\n`;
+    csv += `Report Period,${analyticsData.periodLabel || period}\r\n`;
+    csv += `Generated On,${new Date().toLocaleString('en-IN')}\r\n\r\n`;
+
+    csv += '=== FINANCIAL SUMMARY ===\r\n';
+    csv += `Total Paid Sales (${currency}),${summary.total_revenue}\r\n`;
+    csv += `Gross Profit (${currency}),${summary.gross_profit}\r\n`;
+    csv += `Profit Margin,${summary.profit_margin}%\r\n`;
+    csv += `Total Bills Count,${summary.total_orders}\r\n`;
+    csv += `Average Bill Value (${currency}),${summary.avg_order_value}\r\n`;
+    csv += `Total Items Sold,${summary.total_items_sold}\r\n`;
+    csv += `Total Customer Discounts Given (${currency}),${summary.total_savings}\r\n\r\n`;
+
+    csv += '=== TODAY GALLA & CASH RECONCILIATION ===\r\n';
+    csv += `Today Net Sales,${todayAtAGlance.today_revenue}\r\n`;
+    csv += `Expected Cash in Drawer,${cashDrawer.expected_cash_in_drawer || todayAtAGlance.today_cash}\r\n`;
+    csv += `UPI Direct Bank Payments,${cashDrawer.upi_sales || todayAtAGlance.today_upi}\r\n`;
+    csv += `Udhaar Issued Today,${cashDrawer.udhaar_issued || todayAtAGlance.today_udhaar_amount}\r\n`;
+    csv += `Cancelled Bills Count,${cashDrawer.cancelled_bills || 0}\r\n\r\n`;
+
+    if (salesTrend && salesTrend.length > 0) {
+      csv += '=== DAILY SALES BREAKDOWN ===\r\n';
+      csv += 'Date,Label,Revenue,Profit,Bills,Avg Order Value\r\n';
+      salesTrend.forEach((d) => {
+        csv += `${d.date},${d.label},${d.revenue},${d.profit},${d.orders_count},${d.avg_order_value}\r\n`;
+      });
+      csv += '\r\n';
+    }
+
+    if (topProducts && topProducts.length > 0) {
+      csv += '=== TOP SELLING PRODUCTS ===\r\n';
+      csv += 'Product Name,Category,Units Sold,Times Billed,Total Sales,Total Profit,Margin %\r\n';
+      topProducts.forEach((p) => {
+        csv += `"${(p.product_name || '').replace(/"/g, '""')}",${p.category},${p.total_qty},${p.times_ordered},${p.total_sales},${p.total_profit},${p.margin_percent}%\r\n`;
+      });
+    }
+
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Store_Analytics_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.href = url;
+    link.download = `Store_Report_${new Date().toISOString().slice(0, 10)}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   // WhatsApp reminder for Udhaar customers
@@ -152,7 +188,7 @@ export default function Analytics({ settings = {}, onGoToPos }) {
     window.open(`https://wa.me/${fullPhone}?text=${encodeURIComponent(msg)}`, '_blank');
   };
 
-  // WhatsApp Purchase Order for Wholesale Distributors
+  // WhatsApp Purchase Order for Wholesale Distributors (with prefilled phone if available)
   const sendSupplierPO = (group) => {
     let msg = `*--- PURCHASE ORDER ---*\n`;
     msg += `Store: *${storeName}*\n`;
@@ -164,7 +200,51 @@ export default function Analytics({ settings = {}, onGoToPos }) {
     });
     msg += `\nTotal Estimated: ~${currency}${group.total_estimated_cost.toLocaleString('en-IN')}\n`;
     msg += `Please confirm dispatch and expected delivery date. Thank you!`;
-    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+
+    const phone = group.supplier_phone ? group.supplier_phone.replace(/\D/g, '') : '';
+    const fullPhone = phone.length === 10 ? `91${phone}` : phone;
+    const waUrl = fullPhone
+      ? `https://wa.me/${fullPhone}?text=${encodeURIComponent(msg)}`
+      : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+    window.open(waUrl, '_blank');
+  };
+
+  // Execute direct Udhaar Settlement
+  const handleSettleUdhaar = async () => {
+    if (!settleModalCust || !settleModalCust.order_ids || settleModalCust.order_ids.length === 0) {
+      return;
+    }
+    setIsSettling(true);
+    setSettleFeedback(null);
+    try {
+      const res = await fetch('/api/udhaar/settle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          order_ids: settleModalCust.order_ids,
+          payment_method: settlePaymentMethod
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to settle bills');
+
+      setSettleFeedback({
+        type: 'success',
+        message: `Settled ${data.settledCount || settleModalCust.bills_count} bill(s) for ${settleModalCust.customer_name} via ${settlePaymentMethod}`
+      });
+
+      // Refresh analytics data immediately
+      await fetchAnalytics();
+
+      setTimeout(() => {
+        setSettleModalCust(null);
+        setSettleFeedback(null);
+      }, 1500);
+    } catch (err) {
+      setSettleFeedback({ type: 'error', message: err.message });
+    } finally {
+      setIsSettling(false);
+    }
   };
 
   // Extracted data with bulletproof defaults
@@ -191,7 +271,28 @@ export default function Analytics({ settings = {}, onGoToPos }) {
     today_cash: 0,
     today_upi: 0,
     today_udhaar_amount: 0,
-    today_udhaar_count: 0
+    today_udhaar_count: 0,
+    cashDrawer: {
+      cash_sales: 0,
+      upi_sales: 0,
+      udhaar_issued: 0,
+      udhaar_bills: 0,
+      cancelled_bills: 0,
+      cancelled_amount: 0,
+      expected_cash_in_drawer: 0,
+      total_store_turnover: 0
+    }
+  };
+
+  const cashDrawer = today.cashDrawer || {
+    cash_sales: today.today_cash || 0,
+    upi_sales: today.today_upi || 0,
+    udhaar_issued: today.today_udhaar_amount || 0,
+    udhaar_bills: today.today_udhaar_count || 0,
+    cancelled_bills: 0,
+    cancelled_amount: 0,
+    expected_cash_in_drawer: today.today_cash || 0,
+    total_store_turnover: (today.today_revenue || 0) + (today.today_udhaar_amount || 0)
   };
 
   const udhaar = analyticsData?.udhaar || {
@@ -209,21 +310,25 @@ export default function Analytics({ settings = {}, onGoToPos }) {
     low_stock_count: 0,
     out_of_stock_count: 0,
     turnover_ratio: 0,
-    days_on_hand: 0
+    days_on_hand: 0,
+    total_capital_stuck: 0
   };
 
   const trendData = analyticsData?.salesTrend || [];
   const topProducts = analyticsData?.topProducts || [];
   const slowProducts = analyticsData?.slowProducts || [];
+  const totalCapitalStuck = analyticsData?.totalCapitalStuck ?? inventory.total_capital_stuck ?? 0;
   const reorderList = analyticsData?.reorderList || [];
   const categorySales = analyticsData?.categorySales || [];
   const supplierSpending = analyticsData?.supplierSpending || [];
   const paymentMethods = analyticsData?.paymentMethods || [];
   const heatmap = analyticsData?.heatmap || { max_bills: 1, data: [] };
   const hourlyDistribution = analyticsData?.hourlyDistribution || [];
+  const dayOfWeekDistribution = analyticsData?.dayOfWeekDistribution || [];
   const peakFootfallHour = analyticsData?.peakFootfallHour || null;
   const peakRevenueHour = analyticsData?.peakRevenueHour || null;
   const peakDay = analyticsData?.peakDay || null;
+  const peakRevenueDay = analyticsData?.peakRevenueDay || null;
 
   // Filter Udhaar customers by search term
   const filteredUdhaarCustomers = useMemo(() => {
@@ -236,81 +341,77 @@ export default function Analytics({ settings = {}, onGoToPos }) {
     );
   }, [udhaar.customers, udhaarSearch]);
 
-  // Top product champions (Units, Revenue, and Profit Leaders)
+  // Top product champions
   const champions = analyticsData?.champions || {
     byUnits: topProducts.length > 0 ? [...topProducts].sort((a, b) => b.total_qty - a.total_qty)[0] : null,
     byRevenue: topProducts.length > 0 ? [...topProducts].sort((a, b) => b.total_sales - a.total_sales)[0] : null,
     byProfit: topProducts.length > 0 ? [...topProducts].sort((a, b) => b.total_profit - a.total_profit)[0] : null
   };
 
-  // 3 distinct graph datasets for Volume, Revenue, and Profit Leaders
-  const topVolumeProducts = useMemo(() => {
-    return [...topProducts]
-      .sort((a, b) => b.total_qty - a.total_qty)
-      .slice(0, 5)
-      .map(p => ({
-        ...p,
-        label: p.product_name.length > 12 ? p.product_name.slice(0, 10) + '…' : p.product_name,
-        fullName: p.product_name,
-        value: p.total_qty
-      }));
-  }, [topProducts]);
+  // Sortable Top Products
+  const sortedTopProducts = useMemo(() => {
+    const list = [...topProducts];
+    if (productSortBy === 'qty') {
+      return list.sort((a, b) => b.total_qty - a.total_qty);
+    }
+    if (productSortBy === 'profit') {
+      return list.sort((a, b) => b.total_profit - a.total_profit);
+    }
+    if (productSortBy === 'margin') {
+      return list.sort((a, b) => b.margin_percent - a.margin_percent);
+    }
+    // Default by revenue
+    return list.sort((a, b) => b.total_sales - a.total_sales);
+  }, [topProducts, productSortBy]);
 
-  const topRevenueProducts = useMemo(() => {
-    return [...topProducts]
-      .sort((a, b) => b.total_sales - a.total_sales)
-      .slice(0, 5)
-      .map(p => ({
-        ...p,
-        label: p.product_name.length > 12 ? p.product_name.slice(0, 10) + '…' : p.product_name,
-        fullName: p.product_name,
-        value: p.total_sales
-      }));
-  }, [topProducts]);
+  // Real data-driven Staffing Advice
+  const staffingInsight = useMemo(() => {
+    const peakBills = peakFootfallHour?.orders_count || 0;
+    if (peakBills > 15) {
+      return {
+        cashiers: '2 Cashiers Recommended',
+        detail: `High counter rush during ${peakFootfallHour?.label || 'evening'}. Consider a dedicated bagger/packer.`
+      };
+    }
+    if (peakBills > 6) {
+      return {
+        cashiers: '1 Main Cashier + Peak Backup',
+        detail: `Rush peaks around ${peakFootfallHour?.label || '7-9 PM'}. Keep barcode scanner ready.`
+      };
+    }
+    return {
+      cashiers: '1 Cashier Sufficient',
+      detail: 'Comfortable queue speed throughout current business hours.'
+    };
+  }, [peakFootfallHour]);
 
-  const topProfitProducts = useMemo(() => {
-    return [...topProducts]
-      .sort((a, b) => b.total_profit - a.total_profit)
-      .slice(0, 5)
-      .map(p => ({
-        ...p,
-        label: p.product_name.length > 12 ? p.product_name.slice(0, 10) + '…' : p.product_name,
-        fullName: p.product_name,
-        value: p.total_profit
-      }));
-  }, [topProducts]);
-
-  // Dedicated coordinate tooltip for line, area, and combo charts (explicit X & Y)
-  const CoordinateTooltip = ({ active, payload, label, isCompact = false }) => {
+  // Clean, merchant-friendly Tooltip (no developer coordinates)
+  const AnalyticsTooltip = ({ active, payload, label }) => {
     if (!active || !payload || !payload.length) return null;
     return (
-      <div className="bg-slate-900/95 backdrop-blur-xs text-white text-xs p-3 rounded-xl shadow-2xl border border-slate-700 min-w-[200px] space-y-1.5 animate-fadeIn z-50">
-        <div className="flex items-center justify-between pb-1.5 border-b border-slate-800">
-          <span className="text-[10px] font-mono uppercase text-emerald-400 font-black flex items-center gap-1">
-            <span>📍</span> Coordinate Point
-          </span>
-          <span className="text-[11px] font-mono font-bold text-slate-200">
-            X: {label || 'Point'}
-          </span>
+      <div className="bg-slate-900/95 backdrop-blur-xs text-white text-xs p-3 rounded-xl shadow-2xl border border-slate-700 min-w-[170px] space-y-1.5 z-50">
+        <div className="text-[11px] font-bold text-slate-300 pb-1.5 border-b border-slate-800">
+          {label || 'Data Point'}
         </div>
         <div className="space-y-1 pt-0.5">
           {payload.map((entry, idx) => {
-            const formattedVal =
-              entry.name === 'Bills Billed' || entry.name === 'Bill Velocity' || entry.name === 'Footfall' || entry.dataKey === 'orders_count'
-                ? `${entry.value} bills`
-                : `${currency}${Number(entry.value).toLocaleString('en-IN')}`;
+            const isBills =
+              entry.name === 'Bills Billed' ||
+              entry.name === 'Total Bills' ||
+              entry.name === 'Footfall' ||
+              entry.dataKey === 'orders_count';
+            const formattedVal = isBills
+              ? `${entry.value} bills`
+              : `${currency}${Number(entry.value).toLocaleString('en-IN')}`;
             const dotColor = entry.color || entry.stroke || entry.fill || '#10B981';
             return (
               <div key={idx} className="flex items-center justify-between gap-3 text-xs">
-                <span className="flex items-center gap-1.5 font-bold" style={{ color: dotColor }}>
-                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: dotColor }} />
+                <span className="flex items-center gap-1.5 font-semibold text-slate-300">
+                  <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: dotColor }} />
                   <span>{entry.name || 'Value'}:</span>
                 </span>
                 <span className="font-mono font-black text-white text-right">
                   {formattedVal}
-                  <span className="text-[10px] text-slate-400 ml-1.5 font-mono font-normal">
-                    (Y: {Number(entry.value).toLocaleString('en-IN')})
-                  </span>
                 </span>
               </div>
             );
@@ -320,7 +421,6 @@ export default function Analytics({ settings = {}, onGoToPos }) {
     );
   };
 
-  // Average revenue line calculation
   const avgPeriodSales = trendData.length > 0
     ? trendData.reduce((acc, t) => acc + (t.revenue || 0), 0) / trendData.length
     : 0;
@@ -419,18 +519,18 @@ export default function Analytics({ settings = {}, onGoToPos }) {
             title="Download CSV Summary"
           >
             <Download className="w-3.5 h-3.5 text-emerald-600" />
-            <span className="hidden sm:inline">Export CSV</span>
+            <span className="hidden sm:inline">Export Report</span>
           </button>
         </div>
       </div>
 
-      {/* 2. Top-Level Restructured Navigation Tabs */}
+      {/* 2. Navigation Tabs */}
       <div className="flex items-center space-x-2 border-b border-slate-200 pb-2 overflow-x-auto text-sm font-bold text-slate-600">
         {[
           { id: 'overview', label: '🌟 Store Pulse (Overview)', count: null },
           { id: 'rush', label: '⏰ Rush Hours & Staffing', count: peakFootfallHour?.orders_count ? `${peakFootfallHour.label} Peak` : null },
           { id: 'products', label: '🛍️ Categories & Fast Movers', count: null },
-          { id: 'inventory', label: '📦 Inventory & Wholesaler Reorder', count: inventory.low_stock_count > 0 ? `${inventory.low_stock_count} Reorder` : null },
+          { id: 'inventory', label: '📦 Inventory & Reorder', count: inventory.low_stock_count > 0 ? `${inventory.low_stock_count} Reorder` : null },
           { id: 'udhaar', label: '📒 Udhaar Khata (Credit Register)', count: udhaar.customers.length > 0 ? `${currency}${formatCompact(udhaar.total_outstanding)}` : null }
         ].map((tab) => {
           const isActive = activeTab === tab.id;
@@ -505,7 +605,7 @@ export default function Analytics({ settings = {}, onGoToPos }) {
                 </div>
                 <div className="text-base sm:text-lg font-black text-white flex items-center gap-2 flex-wrap">
                   <span>Sales: <span className="text-yellow-300">{currency}{today.today_revenue.toLocaleString('en-IN')}</span></span>
-                  <span className="text-emerald-400 text-xs font-bold">({today.today_orders} bills billed)</span>
+                  <span className="text-emerald-400 text-xs font-bold">({today.today_orders} bills)</span>
                   <span className="text-emerald-600 hidden sm:inline">•</span>
                   <span>Gross Profit: <span className="text-emerald-300">{currency}{today.today_gross_profit.toLocaleString('en-IN')}</span> ({today.today_margin}%)</span>
                 </div>
@@ -527,7 +627,7 @@ export default function Analytics({ settings = {}, onGoToPos }) {
             </div>
           </div>
 
-          {/* 4 Hero KPI Cards */}
+          {/* 4 Hero KPI Cards (Clean, uncluttered styling) */}
           <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
             
             {/* Card 1: Revenue & Growth */}
@@ -541,23 +641,12 @@ export default function Analytics({ settings = {}, onGoToPos }) {
                     <DollarSign className="w-4 h-4" />
                   </span>
                 </div>
-                <div className="text-2xl sm:text-3xl font-black text-slate-900 mt-1">
+                <div className="text-2xl sm:text-3xl font-black text-slate-900 mt-2">
                   {currency}{(period === 'today' ? today.today_revenue : summary.total_revenue).toLocaleString('en-IN', { minimumFractionDigits: 0 })}
                 </div>
               </div>
 
-              {trendData.length > 1 && (
-                <div className="h-9 my-1.5 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={trendData}>
-                      <Tooltip content={<CoordinateTooltip isCompact />} />
-                      <Area type="monotone" dataKey="revenue" name="Sales" stroke="#059669" fill="#d1fae5" strokeWidth={2} dot={{ r: 2 }} activeDot={{ r: 5 }} isAnimationActive={false} />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-
-              <div className="mt-1 pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-bold">
+              <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs font-bold">
                 <span className="text-slate-400">{period === 'today' ? 'vs Yesterday' : 'vs Prev Period'}</span>
                 {period === 'today' ? (
                   today.today_growth_percent !== null ? (
@@ -592,23 +681,12 @@ export default function Analytics({ settings = {}, onGoToPos }) {
                     <TrendingUp className="w-4 h-4" />
                   </span>
                 </div>
-                <div className="text-2xl sm:text-3xl font-black text-blue-700 mt-1">
+                <div className="text-2xl sm:text-3xl font-black text-blue-700 mt-2">
                   {currency}{(period === 'today' ? today.today_gross_profit : summary.gross_profit).toLocaleString('en-IN', { minimumFractionDigits: 0 })}
                 </div>
               </div>
 
-              {trendData.length > 1 && (
-                <div className="h-9 my-1.5 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={trendData}>
-                      <Tooltip content={<CoordinateTooltip isCompact />} />
-                      <Area type="monotone" dataKey="profit" name="Gross Profit" stroke="#2563eb" fill="#dbeafe" strokeWidth={2} dot={{ r: 2 }} activeDot={{ r: 5 }} isAnimationActive={false} />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-
-              <div className="mt-1 pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-bold">
+              <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs font-bold">
                 <span className="text-slate-400">Profit Margin</span>
                 <span className="text-blue-800 bg-blue-50 px-2 py-0.5 rounded font-black text-[11px]">
                   {period === 'today' ? today.today_margin : summary.profit_margin}%
@@ -627,23 +705,12 @@ export default function Analytics({ settings = {}, onGoToPos }) {
                     <ShoppingBag className="w-4 h-4" />
                   </span>
                 </div>
-                <div className="text-2xl sm:text-3xl font-black text-slate-900 mt-1">
-                  {period === 'today' ? today.today_orders : summary.total_orders} <span className="text-xs font-bold text-slate-400">tickets</span>
+                <div className="text-2xl sm:text-3xl font-black text-slate-900 mt-2">
+                  {period === 'today' ? today.today_orders : summary.total_orders} <span className="text-xs font-bold text-slate-400">bills</span>
                 </div>
               </div>
 
-              {trendData.length > 1 && (
-                <div className="h-9 my-1.5 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={trendData}>
-                      <Tooltip content={<CoordinateTooltip isCompact />} />
-                      <Area type="monotone" dataKey="orders_count" name="Bills Billed" stroke="#7c3aed" fill="#ede9fe" strokeWidth={2} dot={{ r: 2 }} activeDot={{ r: 5 }} isAnimationActive={false} />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-
-              <div className="mt-1 pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-bold">
+              <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs font-bold">
                 <span className="text-slate-400">Avg Basket</span>
                 <span className="text-slate-800 font-black">
                   {currency}{period === 'today' ? (today.today_orders > 0 ? (today.today_revenue / today.today_orders).toFixed(0) : '0') : summary.avg_order_value} / bill
@@ -660,26 +727,26 @@ export default function Analytics({ settings = {}, onGoToPos }) {
                     <BookOpen className="w-4 h-4" />
                   </span>
                 </div>
-                <div className="text-2xl sm:text-3xl font-black text-amber-900 mt-1">
+                <div className="text-2xl sm:text-3xl font-black text-amber-900 mt-2">
                   {currency}{udhaar.total_outstanding.toLocaleString('en-IN', { minimumFractionDigits: 0 })}
                 </div>
               </div>
 
-              <div className="text-xs text-amber-800 font-semibold my-2">
-                {udhaar.customers.length} customer accounts active
-              </div>
-
-              <div className="mt-1 pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-bold">
-                <span className="text-slate-400">Customer Savings</span>
-                <span className="text-emerald-700 font-black">
-                  {currency}{summary.total_savings.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                </span>
+              <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs font-bold">
+                <span className="text-slate-400">{udhaar.customers.length} Accounts</span>
+                <button
+                  onClick={() => setActiveTab('udhaar')}
+                  className="text-amber-800 hover:text-amber-950 font-black text-[11px] flex items-center gap-0.5"
+                >
+                  <span>Open Khata</span>
+                  <ChevronRight className="w-3 h-3" />
+                </button>
               </div>
             </div>
 
           </div>
 
-          {/* MAIN CHARTS SECTION: Core Revenue Trajectory (Left 8 cols) + Payment Channels (Right 4 cols) */}
+          {/* MAIN CHARTS SECTION: Revenue Trajectory (Left 8 cols) + Cash Drawer & Payment Split (Right 4 cols) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             
             {/* Left: Revenue & Profit Trajectory Chart */}
@@ -688,10 +755,10 @@ export default function Analytics({ settings = {}, onGoToPos }) {
                 <div>
                   <h3 className="text-sm font-black text-slate-800 uppercase tracking-wide flex items-center gap-2">
                     <TrendingUp className="w-4 h-4 text-emerald-700" />
-                    <span>Sales Revenue & Volume Trajectory</span>
+                    <span>Sales Trajectory & Performance Trends</span>
                   </h3>
                   <p className="text-xs text-slate-400">
-                    Daily sales trajectory with store performance benchmarks
+                    Daily sales trajectory with revenue benchmarks and bill volumes
                   </p>
                 </div>
 
@@ -705,7 +772,7 @@ export default function Analytics({ settings = {}, onGoToPos }) {
                         : 'hover:text-slate-900'
                     }`}
                   >
-                    Revenue ({currency})
+                    Revenue & Profit ({currency})
                   </button>
                   <button
                     onClick={() => setMetricToggle('bills')}
@@ -715,7 +782,7 @@ export default function Analytics({ settings = {}, onGoToPos }) {
                         : 'hover:text-slate-900'
                     }`}
                   >
-                    Bills Count
+                    Bills Count & Avg Basket
                   </button>
                 </div>
               </div>
@@ -728,40 +795,52 @@ export default function Analytics({ settings = {}, onGoToPos }) {
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
                       <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748B' }} />
                       <YAxis
+                        yAxisId="left"
                         tick={{ fontSize: 11, fill: '#64748B' }}
                         tickFormatter={(val) => metricToggle === 'bills' ? val : formatCompact(val)}
                       />
-                      <Tooltip content={<CoordinateTooltip />} />
+                      {metricToggle === 'bills' && (
+                        <YAxis
+                          yAxisId="right"
+                          orientation="right"
+                          tick={{ fontSize: 11, fill: '#D97706' }}
+                          tickFormatter={formatCompact}
+                        />
+                      )}
+                      <Tooltip content={<AnalyticsTooltip />} />
                       {metricToggle === 'revenue' ? (
                         <>
                           <ReferenceLine
+                            yAxisId="left"
                             y={avgPeriodSales}
                             stroke="#F59E0B"
                             strokeDasharray="4 4"
                             label={{ value: `Avg: ${formatCompact(avgPeriodSales)}`, fill: '#D97706', fontSize: 10, position: 'right' }}
                           />
-                          <Bar dataKey="revenue" name="Gross Sales" fill="#007A3D" radius={[6, 6, 0, 0]} />
+                          <Bar yAxisId="left" dataKey="revenue" name="Sales Revenue" fill="#007A3D" radius={[6, 6, 0, 0]} />
                           <Line
+                            yAxisId="left"
                             type="monotone"
                             dataKey="profit"
                             name="Gross Profit"
                             stroke="#D97706"
                             strokeWidth={2.5}
                             dot={{ r: 4, stroke: '#B45309', strokeWidth: 1.5, fill: '#FEF3C7' }}
-                            activeDot={{ r: 7, stroke: '#92400E', strokeWidth: 2, fill: '#F59E0B' }}
+                            activeDot={{ r: 6, stroke: '#92400E', strokeWidth: 2, fill: '#F59E0B' }}
                           />
                         </>
                       ) : (
                         <>
-                          <Bar dataKey="orders_count" name="Bills Billed" fill="#3B82F6" radius={[6, 6, 0, 0]} />
+                          <Bar yAxisId="left" dataKey="orders_count" name="Bills Billed" fill="#3B82F6" radius={[6, 6, 0, 0]} />
                           <Line
+                            yAxisId="right"
                             type="monotone"
-                            dataKey="orders_count"
-                            name="Bill Velocity"
-                            stroke="#1D4ED8"
-                            strokeWidth={2}
-                            dot={{ r: 4, stroke: '#1E40AF', strokeWidth: 1.5, fill: '#DBEAFE' }}
-                            activeDot={{ r: 7, stroke: '#1E3A8A', strokeWidth: 2, fill: '#3B82F6' }}
+                            dataKey="avg_order_value"
+                            name="Avg Basket Value"
+                            stroke="#D97706"
+                            strokeWidth={2.5}
+                            dot={{ r: 4, stroke: '#B45309', strokeWidth: 1.5, fill: '#FEF3C7' }}
+                            activeDot={{ r: 6, stroke: '#92400E', strokeWidth: 2, fill: '#F59E0B' }}
                           />
                         </>
                       )}
@@ -788,66 +867,99 @@ export default function Analytics({ settings = {}, onGoToPos }) {
               </div>
             </div>
 
-            {/* Right: Payment Method Split & Collections Donut */}
+            {/* Right: Cash Drawer (Galla Close) & Payment Channels */}
             <div className="lg:col-span-4 bg-white p-5 rounded-2xl shadow-xs border border-slate-200 flex flex-col justify-between space-y-4">
               <div>
                 <h3 className="text-sm font-black text-slate-800 uppercase tracking-wide flex items-center gap-1.5">
-                  <CreditCard className="w-4 h-4 text-emerald-700" />
-                  <span>Payment Channels</span>
+                  <Banknote className="w-4 h-4 text-emerald-700" />
+                  <span>Cash Drawer (Galla Reconciliation)</span>
                 </h3>
-                <p className="text-xs text-slate-400">Cash drawer vs UPI QR vs Card share</p>
+                <p className="text-xs text-slate-400">Daily physical cash tally vs online UPI & Udhaar</p>
               </div>
 
-              <div className="h-44 w-full flex items-center justify-center">
-                {paymentMethods.length > 0 && hasSalesInPeriod ? (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={paymentMethods}
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={45}
-                        outerRadius={70}
-                        paddingAngle={3}
-                        dataKey="total_amount"
-                        nameKey="payment_method"
-                      >
-                        {paymentMethods.map((entry, index) => (
-                          <Cell key={`cell-pm-${index}`} fill={entry.color} />
-                        ))}
-                      </Pie>
-                      <Tooltip formatter={(val) => [`${currency}${Number(val).toLocaleString('en-IN')}`, 'Sales']} />
-                    </PieChart>
-                  </ResponsiveContainer>
-                ) : (
-                  <div className="text-center text-slate-400 text-xs py-8">
-                    No payment collections recorded yet.
+              {/* End of Day Cash in Galla Card */}
+              <div className="p-4 bg-gradient-to-br from-emerald-50 via-teal-50 to-slate-50 rounded-xl border border-emerald-200 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-emerald-900 flex items-center gap-1">
+                    <Wallet className="w-3.5 h-3.5 text-emerald-700" />
+                    <span>Expected Cash in Drawer</span>
+                  </span>
+                  <span className="text-[10px] font-bold bg-emerald-200/70 text-emerald-950 px-2 py-0.5 rounded-full">
+                    Today's Galla
+                  </span>
+                </div>
+                <div className="text-2xl sm:text-3xl font-black text-emerald-950">
+                  {currency}{cashDrawer.expected_cash_in_drawer.toLocaleString('en-IN', { minimumFractionDigits: 0 })}
+                </div>
+                <div className="space-y-1.5 text-xs text-slate-600 font-medium pt-2 border-t border-emerald-200/60">
+                  <div className="flex items-center justify-between">
+                    <span>📱 Direct Bank UPI:</span>
+                    <strong className="text-slate-900 font-bold">{currency}{cashDrawer.upi_sales.toLocaleString('en-IN')}</strong>
                   </div>
-                )}
+                  <div className="flex items-center justify-between">
+                    <span>📒 Udhaar Given Today:</span>
+                    <strong className="text-amber-800 font-bold">{currency}{cashDrawer.udhaar_issued.toLocaleString('en-IN')} ({cashDrawer.udhaar_bills} bills)</strong>
+                  </div>
+                  {cashDrawer.cancelled_bills > 0 && (
+                    <div className="flex items-center justify-between text-rose-700">
+                      <span>❌ Cancelled Bills:</span>
+                      <strong className="font-bold">{cashDrawer.cancelled_bills} ({currency}{cashDrawer.cancelled_amount})</strong>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between pt-1 border-t border-slate-200/60 font-bold text-slate-800">
+                    <span>Total Business Turnover:</span>
+                    <span className="text-emerald-800">{currency}{cashDrawer.total_store_turnover.toLocaleString('en-IN')}</span>
+                  </div>
+                </div>
               </div>
 
-              <div className="space-y-2 pt-2 border-t border-slate-100 text-xs font-bold">
-                {paymentMethods.length > 0 ? (
-                  paymentMethods.map((pm) => (
+              {/* Payment Split Donut */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs font-bold text-slate-700">
+                  <span>Payment Channels Split ({analyticsData?.periodLabel || period})</span>
+                </div>
+
+                <div className="h-32 w-full flex items-center justify-center">
+                  {paymentMethods.length > 0 && hasSalesInPeriod ? (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={paymentMethods}
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={36}
+                          outerRadius={56}
+                          paddingAngle={3}
+                          dataKey="total_amount"
+                          nameKey="payment_method"
+                        >
+                          {paymentMethods.map((entry, index) => (
+                            <Cell key={`cell-pm-${index}`} fill={entry.color} />
+                          ))}
+                        </Pie>
+                        <Tooltip formatter={(val) => [`${currency}${Number(val).toLocaleString('en-IN')}`, 'Sales']} />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <div className="text-center text-slate-400 text-xs py-4">
+                      No payment data for this period yet.
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-1.5 pt-1 text-xs font-bold">
+                  {paymentMethods.map((pm) => (
                     <div key={pm.payment_method} className="flex items-center justify-between">
                       <div className="flex items-center space-x-2">
-                        <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: pm.color }} />
+                        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: pm.color }} />
                         <span className="text-slate-700">{pm.payment_method}</span>
                       </div>
-                      <span className="text-slate-900 font-black">{currency}{pm.total_amount.toLocaleString('en-IN')} ({pm.percent}%)</span>
+                      <span className="text-slate-900 font-bold">{currency}{pm.total_amount.toLocaleString('en-IN')} ({pm.percent}%)</span>
                     </div>
-                  ))
-                ) : (
-                  <div className="text-[11px] text-slate-400 text-center">
-                    Collections will display automatically once bills are paid.
-                  </div>
-                )}
+                  ))}
+                </div>
               </div>
 
-              <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 text-[11px] text-slate-600 font-semibold flex items-center justify-between">
-                <span>Counter Reconciled:</span>
-                <span className="text-emerald-700 font-black">100% Verified</span>
-              </div>
             </div>
 
           </div>
@@ -899,14 +1011,14 @@ export default function Analytics({ settings = {}, onGoToPos }) {
               </div>
             </div>
 
-            {/* Quick Actionable Store Alert: Low Stock & Reorder */}
+            {/* Quick Actionable Store Alert: Low Stock & Capital Stuck */}
             <div className="lg:col-span-5 bg-white p-5 rounded-2xl shadow-xs border border-slate-200 flex flex-col justify-between space-y-3">
               <div>
                 <h3 className="text-sm font-black text-slate-800 uppercase tracking-wide flex items-center gap-1.5">
                   <AlertTriangle className="w-4 h-4 text-amber-600" />
                   <span>Immediate Stock Attention</span>
                 </h3>
-                <p className="text-xs text-slate-400">Items below minimum shelf replenishment threshold</p>
+                <p className="text-xs text-slate-400">Items below replenishment threshold & slow inventory</p>
               </div>
 
               <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 space-y-2">
@@ -922,6 +1034,12 @@ export default function Analytics({ settings = {}, onGoToPos }) {
                     {inventory.out_of_stock_count} SKUs
                   </span>
                 </div>
+                {totalCapitalStuck > 0 && (
+                  <div className="flex items-center justify-between text-xs font-bold text-amber-800 pt-1 border-t border-amber-200/60">
+                    <span>Capital Stuck in Dead Stock:</span>
+                    <span className="font-black text-amber-950">{currency}{totalCapitalStuck.toLocaleString('en-IN')}</span>
+                  </div>
+                )}
               </div>
 
               <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
@@ -983,12 +1101,12 @@ export default function Analytics({ settings = {}, onGoToPos }) {
             </div>
 
             <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-1">
-              <span className="text-[10px] font-black uppercase text-slate-500">Staffing Recommendation</span>
+              <span className="text-[10px] font-black uppercase text-slate-500">Counter Staffing Insight</span>
               <div className="text-xl font-black text-slate-900">
-                2 Cashiers Needed
+                {staffingInsight.cashiers}
               </div>
               <span className="text-[11px] text-slate-500 font-bold">
-                During 8-11 AM & 6-9 PM slots
+                {staffingInsight.detail}
               </span>
             </div>
 
@@ -1009,7 +1127,7 @@ export default function Analytics({ settings = {}, onGoToPos }) {
 
               {peakFootfallHour && peakFootfallHour.orders_count > 0 && (
                 <div className="flex items-center space-x-2 text-xs font-bold bg-amber-50 text-amber-900 border border-amber-300 px-3 py-1 rounded-xl">
-                  <span>Busiest Footfall Hour:</span>
+                  <span>Peak Rush Slot:</span>
                   <strong className="font-black text-amber-950">{peakFootfallHour.label} ({peakFootfallHour.orders_count} bills)</strong>
                 </div>
               )}
@@ -1075,34 +1193,77 @@ export default function Analytics({ settings = {}, onGoToPos }) {
             </div>
           </div>
 
-          {/* Hourly Distribution Footfall Chart */}
-          <div className="bg-white p-5 rounded-2xl shadow-xs border border-slate-200 space-y-4">
-            <div>
-              <h3 className="text-sm font-black text-slate-800 uppercase tracking-wide">
-                Hourly Customer Volume (7:00 AM – 10:00 PM)
-              </h3>
-              <p className="text-xs text-slate-400">
-                Number of completed billing tickets across hours of the day
-              </p>
+          {/* Two-Column Graphs: Hourly Distribution & Day of Week Distribution */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+
+            {/* Left: Hourly Distribution Footfall Chart */}
+            <div className="lg:col-span-7 bg-white p-5 rounded-2xl shadow-xs border border-slate-200 space-y-4">
+              <div>
+                <h3 className="text-sm font-black text-slate-800 uppercase tracking-wide">
+                  Hourly Customer Volume (7:00 AM – 10:00 PM)
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Number of completed billing tickets across hours of the day
+                </p>
+              </div>
+
+              <div className="h-64 w-full min-h-[220px]">
+                {hourlyDistribution.length > 0 && hasSalesInPeriod ? (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={hourlyDistribution} margin={{ top: 10, right: 10, left: -15, bottom: 5 }}>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
+                      <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#64748B' }} />
+                      <YAxis tick={{ fontSize: 10, fill: '#64748B' }} />
+                      <Tooltip content={<AnalyticsTooltip />} />
+                      <Bar dataKey="orders_count" name="Bills Billed" fill="#007A3D" radius={[5, 5, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                ) : (
+                  <div className="h-full flex items-center justify-center text-slate-400 text-xs">
+                    No hourly footfall data recorded for this period yet.
+                  </div>
+                )}
+              </div>
             </div>
 
-            <div className="h-64 w-full min-h-[220px]">
-              {hourlyDistribution.length > 0 && hasSalesInPeriod ? (
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={hourlyDistribution} margin={{ top: 10, right: 10, left: -15, bottom: 5 }}>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
-                    <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#64748B' }} />
-                    <YAxis tick={{ fontSize: 10, fill: '#64748B' }} />
-                    <Tooltip content={<CoordinateTooltip />} />
-                    <Bar dataKey="orders_count" name="Footfall" fill="#007A3D" radius={[5, 5, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              ) : (
-                <div className="h-full flex items-center justify-center text-slate-400 text-xs">
-                  No hourly footfall data recorded for this period yet.
+            {/* Right: Day of Week Distribution Chart */}
+            <div className="lg:col-span-5 bg-white p-5 rounded-2xl shadow-xs border border-slate-200 space-y-4">
+              <div>
+                <h3 className="text-sm font-black text-slate-800 uppercase tracking-wide flex items-center gap-1.5">
+                  <CalendarDays className="w-4 h-4 text-emerald-700" />
+                  <span>Day-of-Week Distribution</span>
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Weekly sales traffic & revenue by day
+                </p>
+              </div>
+
+              <div className="h-64 w-full min-h-[220px]">
+                {dayOfWeekDistribution.length > 0 && hasSalesInPeriod ? (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={dayOfWeekDistribution} margin={{ top: 10, right: 10, left: -15, bottom: 5 }}>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
+                      <XAxis dataKey="day_name" tick={{ fontSize: 10, fill: '#64748B' }} />
+                      <YAxis tick={{ fontSize: 10, fill: '#64748B' }} />
+                      <Tooltip content={<AnalyticsTooltip />} />
+                      <Bar dataKey="orders_count" name="Total Bills" fill="#3B82F6" radius={[5, 5, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                ) : (
+                  <div className="h-full flex items-center justify-center text-slate-400 text-xs">
+                    No day-of-week data available yet.
+                  </div>
+                )}
+              </div>
+
+              {peakDay && peakDay.orders_count > 0 && (
+                <div className="p-2.5 bg-blue-50 rounded-xl border border-blue-200 text-xs text-blue-900 font-bold flex items-center justify-between">
+                  <span>Weekly Peak:</span>
+                  <span>{peakDay.day_name} ({peakDay.orders_count} bills, {currency}{peakDay.revenue.toLocaleString('en-IN')})</span>
                 </div>
               )}
             </div>
+
           </div>
 
         </div>
@@ -1114,146 +1275,72 @@ export default function Analytics({ settings = {}, onGoToPos }) {
       {!loading && activeTab === 'products' && (
         <div className="space-y-6">
 
-          {/* ========================================================================= */}
-          {/* 3 DISTINCT GRAPHS FOR VOLUME, REVENUE, AND PROFIT LEADERS */}
-          {/* ========================================================================= */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          {/* 3 Top Champion Spotlight Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             
-            {/* Graph 1: Volume Leaders (Units Sold) */}
-            <div className="bg-white p-5 rounded-2xl shadow-xs border-2 border-blue-200 flex flex-col justify-between space-y-3">
+            {/* Champion 1: Volume */}
+            <div className="bg-gradient-to-br from-blue-50 to-white p-5 rounded-2xl shadow-xs border border-blue-200 flex flex-col justify-between space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase tracking-wider text-blue-800 bg-blue-100 px-2.5 py-0.5 rounded-md border border-blue-300 flex items-center gap-1">
+                  <span>🥇</span> Volume Leader
+                </span>
+                <span className="text-xs text-blue-700 font-extrabold">{champions.byUnits?.category || 'Best Seller'}</span>
+              </div>
               <div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-blue-800 bg-blue-100 px-2.5 py-0.5 rounded-md border border-blue-300 flex items-center gap-1">
-                    <span>🥇</span> Volume Leader Graph
-                  </span>
-                  <span className="text-xs text-blue-700 font-extrabold">Top 5 by Units</span>
-                </div>
-                <div className="mt-2.5">
-                  <h4 className="font-black text-sm text-slate-900 truncate" title={champions.byUnits?.product_name || '—'}>
-                    {champions.byUnits?.product_name || 'No sales recorded'}
-                  </h4>
-                  <div className="text-xl font-black text-blue-950 mt-0.5">
-                    {champions.byUnits ? `${champions.byUnits.total_qty} ${champions.byUnits.unit || 'units'} sold` : '0 units'}
-                  </div>
+                <h4 className="font-black text-base text-slate-900 truncate" title={champions.byUnits?.product_name || '—'}>
+                  {champions.byUnits?.product_name || 'No sales recorded'}
+                </h4>
+                <div className="text-2xl font-black text-blue-950 mt-1">
+                  {champions.byUnits ? `${champions.byUnits.total_qty} units sold` : '0 units'}
                 </div>
               </div>
-
-              {/* Chart Body */}
-              <div className="h-48 w-full min-h-[190px]">
-                {topVolumeProducts.length > 0 ? (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={topVolumeProducts} margin={{ top: 10, right: 10, left: -20, bottom: 5 }}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
-                      <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#64748B', fontWeight: 600 }} />
-                      <YAxis tick={{ fontSize: 10, fill: '#64748B' }} />
-                      <Tooltip content={<CoordinateTooltip />} />
-                      <Bar dataKey="value" name="Units Sold" radius={[4, 4, 0, 0]}>
-                        {topVolumeProducts.map((entry, index) => (
-                          <Cell key={`cell-vol-${index}`} fill={index === 0 ? '#1D4ED8' : '#60A5FA'} />
-                        ))}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
-                ) : (
-                  <div className="h-full flex items-center justify-center text-slate-400 text-xs">No volume data yet.</div>
-                )}
-              </div>
-
-              <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-blue-800 font-semibold">
-                <span>Leader in {champions.byUnits?.times_ordered || 0} customer bills</span>
-                <span className="font-bold text-blue-900">{champions.byUnits?.category || '—'}</span>
+              <div className="pt-2 border-t border-blue-100 text-xs text-blue-800 font-semibold flex items-center justify-between">
+                <span>Revenue Generated:</span>
+                <strong className="text-blue-950">{currency}{champions.byUnits ? Number(champions.byUnits.total_sales).toLocaleString('en-IN') : 0}</strong>
               </div>
             </div>
 
-            {/* Graph 2: Revenue Leaders (Gross Sales ₹) */}
-            <div className="bg-white p-5 rounded-2xl shadow-xs border-2 border-emerald-300 flex flex-col justify-between space-y-3">
+            {/* Champion 2: Revenue */}
+            <div className="bg-gradient-to-br from-emerald-50 to-white p-5 rounded-2xl shadow-xs border border-emerald-200 flex flex-col justify-between space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded-md border border-emerald-300 flex items-center gap-1">
+                  <span>💰</span> Revenue Star
+                </span>
+                <span className="text-xs text-emerald-700 font-extrabold">{champions.byRevenue?.category || 'High Value'}</span>
+              </div>
               <div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded-md border border-emerald-300 flex items-center gap-1">
-                    <span>💰</span> Revenue Leader Graph
-                  </span>
-                  <span className="text-xs text-emerald-700 font-extrabold">Top 5 by Revenue</span>
-                </div>
-                <div className="mt-2.5">
-                  <h4 className="font-black text-sm text-slate-900 truncate" title={champions.byRevenue?.product_name || '—'}>
-                    {champions.byRevenue?.product_name || 'No sales recorded'}
-                  </h4>
-                  <div className="text-xl font-black text-emerald-950 mt-0.5">
-                    {currency}{champions.byRevenue ? Number(champions.byRevenue.total_sales).toLocaleString('en-IN') : 0}
-                  </div>
+                <h4 className="font-black text-base text-slate-900 truncate" title={champions.byRevenue?.product_name || '—'}>
+                  {champions.byRevenue?.product_name || 'No sales recorded'}
+                </h4>
+                <div className="text-2xl font-black text-emerald-950 mt-1">
+                  {currency}{champions.byRevenue ? Number(champions.byRevenue.total_sales).toLocaleString('en-IN') : 0}
                 </div>
               </div>
-
-              {/* Chart Body */}
-              <div className="h-48 w-full min-h-[190px]">
-                {topRevenueProducts.length > 0 ? (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={topRevenueProducts} margin={{ top: 10, right: 10, left: -10, bottom: 5 }}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
-                      <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#64748B', fontWeight: 600 }} />
-                      <YAxis tick={{ fontSize: 10, fill: '#64748B' }} tickFormatter={formatCompact} />
-                      <Tooltip content={<CoordinateTooltip />} />
-                      <Bar dataKey="value" name="Gross Sales" radius={[4, 4, 0, 0]}>
-                        {topRevenueProducts.map((entry, index) => (
-                          <Cell key={`cell-rev-${index}`} fill={index === 0 ? '#047857' : '#10B981'} />
-                        ))}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
-                ) : (
-                  <div className="h-full flex items-center justify-center text-slate-400 text-xs">No revenue data yet.</div>
-                )}
-              </div>
-
-              <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-emerald-800 font-semibold">
-                <span>Profit Yield: +{currency}{champions.byRevenue ? Number(champions.byRevenue.total_profit).toFixed(0) : 0}</span>
-                <span className="font-bold text-emerald-900">{champions.byRevenue?.category || '—'}</span>
+              <div className="pt-2 border-t border-emerald-100 text-xs text-emerald-800 font-semibold flex items-center justify-between">
+                <span>Gross Profit Yield:</span>
+                <strong className="text-emerald-950">+{currency}{champions.byRevenue ? Number(champions.byRevenue.total_profit).toLocaleString('en-IN') : 0}</strong>
               </div>
             </div>
 
-            {/* Graph 3: Profit Leaders (Gross Profit ₹ & Margin %) */}
-            <div className="bg-white p-5 rounded-2xl shadow-xs border-2 border-amber-300 flex flex-col justify-between space-y-3">
+            {/* Champion 3: Profit */}
+            <div className="bg-gradient-to-br from-amber-50 to-white p-5 rounded-2xl shadow-xs border border-amber-200 flex flex-col justify-between space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase tracking-wider text-amber-800 bg-amber-100 px-2.5 py-0.5 rounded-md border border-amber-300 flex items-center gap-1">
+                  <span>📈</span> Profit Leader
+                </span>
+                <span className="text-xs text-amber-700 font-extrabold">{champions.byProfit?.margin_percent || 0}% Margin</span>
+              </div>
               <div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-amber-800 bg-amber-100 px-2.5 py-0.5 rounded-md border border-amber-300 flex items-center gap-1">
-                    <span>📈</span> Profit Leader Graph
-                  </span>
-                  <span className="text-xs text-amber-700 font-extrabold">Top 5 by Profit</span>
-                </div>
-                <div className="mt-2.5">
-                  <h4 className="font-black text-sm text-slate-900 truncate" title={champions.byProfit?.product_name || '—'}>
-                    {champions.byProfit?.product_name || 'No sales recorded'}
-                  </h4>
-                  <div className="text-xl font-black text-amber-950 mt-0.5">
-                    +{currency}{champions.byProfit ? Number(champions.byProfit.total_profit).toLocaleString('en-IN') : 0}
-                  </div>
+                <h4 className="font-black text-base text-slate-900 truncate" title={champions.byProfit?.product_name || '—'}>
+                  {champions.byProfit?.product_name || 'No sales recorded'}
+                </h4>
+                <div className="text-2xl font-black text-amber-950 mt-1">
+                  +{currency}{champions.byProfit ? Number(champions.byProfit.total_profit).toLocaleString('en-IN') : 0}
                 </div>
               </div>
-
-              {/* Chart Body */}
-              <div className="h-48 w-full min-h-[190px]">
-                {topProfitProducts.length > 0 ? (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={topProfitProducts} margin={{ top: 10, right: 10, left: -10, bottom: 5 }}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
-                      <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#64748B', fontWeight: 600 }} />
-                      <YAxis tick={{ fontSize: 10, fill: '#64748B' }} tickFormatter={formatCompact} />
-                      <Tooltip content={<CoordinateTooltip />} />
-                      <Bar dataKey="value" name="Gross Profit" radius={[4, 4, 0, 0]}>
-                        {topProfitProducts.map((entry, index) => (
-                          <Cell key={`cell-prof-${index}`} fill={index === 0 ? '#B45309' : '#F59E0B'} />
-                        ))}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
-                ) : (
-                  <div className="h-full flex items-center justify-center text-slate-400 text-xs">No profit data yet.</div>
-                )}
-              </div>
-
-              <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-amber-800 font-semibold">
-                <span>Top Margin: <strong className="text-amber-950 font-black">{champions.byProfit?.margin_percent || 0}%</strong></span>
-                <span className="font-bold text-amber-900">{champions.byProfit?.category || '—'}</span>
+              <div className="pt-2 border-t border-amber-100 text-xs text-amber-800 font-semibold flex items-center justify-between">
+                <span>In Customer Bills:</span>
+                <strong className="text-amber-950">{champions.byProfit?.times_ordered || 0} times</strong>
               </div>
             </div>
 
@@ -1304,11 +1391,34 @@ export default function Analytics({ settings = {}, onGoToPos }) {
           {/* Top Sellers vs Slow Movers Table */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             
-            {/* Top Best Sellers */}
+            {/* Top Best Sellers Table with Quick Sorting */}
             <div className="lg:col-span-6 bg-white p-5 rounded-2xl shadow-xs border border-slate-200 space-y-4 overflow-hidden">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-black text-slate-800 uppercase tracking-wide">🏆 Fast-Moving Best Sellers</h3>
-                <span className="text-xs text-slate-400 font-semibold">Ranked by revenue & volume</span>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-black text-slate-800 uppercase tracking-wide">🏆 Fast-Moving Best Sellers</h3>
+                  <span className="text-xs text-slate-400 font-semibold">Ranked by performance metrics</span>
+                </div>
+
+                <div className="flex bg-slate-100 p-0.5 rounded-lg text-[11px] font-bold text-slate-600">
+                  <button
+                    onClick={() => setProductSortBy('revenue')}
+                    className={`px-2 py-1 rounded transition ${productSortBy === 'revenue' ? 'bg-white text-emerald-800 shadow-xs' : ''}`}
+                  >
+                    Revenue
+                  </button>
+                  <button
+                    onClick={() => setProductSortBy('qty')}
+                    className={`px-2 py-1 rounded transition ${productSortBy === 'qty' ? 'bg-white text-emerald-800 shadow-xs' : ''}`}
+                  >
+                    Units
+                  </button>
+                  <button
+                    onClick={() => setProductSortBy('profit')}
+                    className={`px-2 py-1 rounded transition ${productSortBy === 'profit' ? 'bg-white text-emerald-800 shadow-xs' : ''}`}
+                  >
+                    Profit
+                  </button>
+                </div>
               </div>
 
               <div className="overflow-x-auto">
@@ -1323,12 +1433,12 @@ export default function Analytics({ settings = {}, onGoToPos }) {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {topProducts.length === 0 ? (
+                    {sortedTopProducts.length === 0 ? (
                       <tr>
                         <td colSpan="5" className="py-8 text-center text-slate-400">No product sales yet.</td>
                       </tr>
                     ) : (
-                      topProducts.slice(0, 8).map((p, idx) => (
+                      sortedTopProducts.slice(0, 10).map((p, idx) => (
                         <tr key={idx} className="hover:bg-slate-50 transition">
                           <td className="py-2.5 px-3 font-bold text-slate-900 truncate max-w-[170px]" title={p.product_name}>
                             <span className="text-slate-400 mr-1.5 font-mono">#{idx + 1}</span>
@@ -1351,27 +1461,34 @@ export default function Analytics({ settings = {}, onGoToPos }) {
               </div>
             </div>
 
-            {/* Actionable Slow Movers Table */}
+            {/* Actionable Slow Movers Table with Capital Stuck */}
             <div className="lg:col-span-6 bg-white p-5 rounded-2xl shadow-xs border border-slate-200 space-y-4 overflow-hidden">
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-black text-slate-800 uppercase tracking-wide flex items-center gap-1.5">
                     <Clock className="w-4 h-4 text-amber-600" />
-                    <span>Slow Movers & Tied Capital</span>
+                    <span>Slow Movers & Stuck Capital</span>
                   </h3>
-                  <p className="text-xs text-slate-400">Products with lowest velocity and leftover shelf inventory</p>
+                  <p className="text-xs text-slate-400">Zero or low sales velocity in the last 30 days</p>
                 </div>
               </div>
+
+              {totalCapitalStuck > 0 && (
+                <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-900 font-semibold flex items-center justify-between">
+                  <span>Capital Stuck in Dead Stock:</span>
+                  <span className="font-black text-amber-950 text-sm">{currency}{totalCapitalStuck.toLocaleString('en-IN')}</span>
+                </div>
+              )}
 
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 border-b border-slate-200 uppercase font-black text-[10px] text-slate-500">
                     <tr>
                       <th className="py-2.5 px-3">Item</th>
-                      <th className="py-2.5 px-2 text-center">Times Ordered</th>
-                      <th className="py-2.5 px-2 text-center">Sold</th>
-                      <th className="py-2.5 px-2 text-center">Leftover</th>
-                      <th className="py-2.5 px-3 text-right">Status</th>
+                      <th className="py-2.5 px-2 text-center">30d Sold</th>
+                      <th className="py-2.5 px-2 text-center">In Stock</th>
+                      <th className="py-2.5 px-2 text-right">Capital Stuck</th>
+                      <th className="py-2.5 px-3 text-right">Run Rate</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1382,17 +1499,25 @@ export default function Analytics({ settings = {}, onGoToPos }) {
                     ) : (
                       slowProducts.map((p, idx) => (
                         <tr key={idx} className="hover:bg-slate-50 transition">
-                          <td className="py-2.5 px-3 font-bold text-slate-900 truncate max-w-[150px]" title={p.name}>
+                          <td className="py-2.5 px-3 font-bold text-slate-900 truncate max-w-[140px]" title={p.name}>
                             {p.name}
                           </td>
-                          <td className="py-2.5 px-2 text-center font-bold text-slate-700">
-                            {p.times_ordered || 0} {p.times_ordered === 1 ? 'bill' : 'bills'}
+                          <td className="py-2.5 px-2 text-center font-bold text-amber-900">
+                            {p.units_sold} {p.unit}
                           </td>
-                          <td className="py-2.5 px-2 text-center font-bold text-amber-900">{p.units_sold} {p.unit}</td>
-                          <td className="py-2.5 px-2 text-center font-bold text-slate-800">{p.stock} {p.unit}</td>
+                          <td className="py-2.5 px-2 text-center font-bold text-slate-800">
+                            {p.stock} {p.unit}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-black text-rose-800">
+                            {currency}{p.capital_stuck ? p.capital_stuck.toLocaleString('en-IN') : '0'}
+                          </td>
                           <td className="py-2.5 px-3 text-right">
-                            {p.needs_reorder ? (
+                            {p.is_dead_stock ? (
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-800">
+                                No sales in 30d
+                              </span>
+                            ) : p.needs_reorder ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800">
                                 Reorder Low
                               </span>
                             ) : (
@@ -1525,7 +1650,15 @@ export default function Analytics({ settings = {}, onGoToPos }) {
                     <div>
                       <div className="flex items-center justify-between border-b border-slate-200 pb-2">
                         <div>
-                          <h4 className="font-black text-slate-900 text-sm">{group.supplier}</h4>
+                          <h4 className="font-black text-slate-900 text-sm flex items-center gap-1.5">
+                            <span>{group.supplier}</span>
+                            {group.supplier_phone && (
+                              <span className="text-[11px] font-normal text-slate-500 font-mono flex items-center gap-0.5">
+                                <Phone className="w-3 h-3 text-emerald-600" />
+                                {group.supplier_phone}
+                              </span>
+                            )}
+                          </h4>
                           <span className="text-[11px] text-slate-500">{group.items.length} items to reorder</span>
                         </div>
                         <span className="font-black text-emerald-800 text-sm bg-emerald-100 px-2 py-0.5 rounded-lg border border-emerald-300">
@@ -1565,7 +1698,7 @@ export default function Analytics({ settings = {}, onGoToPos }) {
       )}
 
       {/* ========================================================================= */}
-      {/* 9. TAB CONTENT: UDHAAR KHATA (CUSTOMER CREDIT REGISTER) */}
+      {/* 9. TAB CONTENT: UDHAAR KHATA (CUSTOMER CREDIT REGISTER & DIRECT SETTLE) */}
       {/* ========================================================================= */}
       {!loading && activeTab === 'udhaar' && (
         <div className="space-y-6">
@@ -1599,15 +1732,15 @@ export default function Analytics({ settings = {}, onGoToPos }) {
 
           </div>
 
-          {/* Customer Credit Accounts Table with Search & 1-Tap WhatsApp Reminder */}
+          {/* Customer Credit Accounts Table with Search, WhatsApp Reminder & Direct Settlement */}
           <div className="bg-white p-5 rounded-2xl shadow-xs border border-slate-200 space-y-4 overflow-hidden">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-black text-slate-800 uppercase tracking-wide">
-                  Customer Udhaar Ledger & 1-Tap WhatsApp Reminders
+                  Customer Udhaar Ledger & Instant Counter Settlement
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Send polite payment reminders directly to customer mobile numbers
+                  Send WhatsApp reminders or settle customer credit directly to Cash Drawer or UPI
                 </p>
               </div>
 
@@ -1633,7 +1766,7 @@ export default function Analytics({ settings = {}, onGoToPos }) {
                     <th className="py-3 px-3 text-center">Unpaid Bills</th>
                     <th className="py-3 px-3 text-center">Max Age</th>
                     <th className="py-3 px-4 text-right">Balance Owed</th>
-                    <th className="py-3 px-4 text-center">Action</th>
+                    <th className="py-3 px-4 text-center">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1668,17 +1801,33 @@ export default function Analytics({ settings = {}, onGoToPos }) {
                           {currency}{c.total_balance.toFixed(2)}
                         </td>
                         <td className="py-3 px-4 text-center">
-                          {c.customer_phone ? (
+                          <div className="flex items-center justify-center space-x-2">
+                            {/* Instant Settle Button */}
                             <button
-                              onClick={() => sendWhatsAppReminder(c)}
-                              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs flex items-center space-x-1 mx-auto shadow-2xs transition"
+                              onClick={() => {
+                                setSettleModalCust(c);
+                                setSettlePaymentMethod('CASH');
+                                setSettleFeedback(null);
+                              }}
+                              className="px-2.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-bold text-xs flex items-center space-x-1 shadow-2xs transition"
+                              title="Settle outstanding bills"
                             >
-                              <Send className="w-3.5 h-3.5" />
-                              <span>WhatsApp Reminder</span>
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Settle</span>
                             </button>
-                          ) : (
-                            <span className="text-[10px] text-slate-400 italic">No phone saved</span>
-                          )}
+
+                            {/* WhatsApp Reminder Button */}
+                            {c.customer_phone ? (
+                              <button
+                                onClick={() => sendWhatsAppReminder(c)}
+                                className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-lg font-bold text-xs flex items-center space-x-1 shadow-2xs transition"
+                                title="Send WhatsApp reminder"
+                              >
+                                <Send className="w-3.5 h-3.5 text-emerald-600" />
+                                <span className="hidden sm:inline">Remind</span>
+                              </button>
+                            ) : null}
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -1688,6 +1837,130 @@ export default function Analytics({ settings = {}, onGoToPos }) {
             </div>
           </div>
 
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* 10. MODAL: DIRECT UDHAAR COUNTER SETTLEMENT */}
+      {/* ========================================================================= */}
+      {settleModalCust && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fadeIn">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+            
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                  <Banknote className="w-5 h-5 text-emerald-700" />
+                  <span>Settle Udhaar Account</span>
+                </h3>
+                <p className="text-xs text-slate-500">Record customer credit recovery into store ledger</p>
+              </div>
+              <button
+                onClick={() => setSettleModalCust(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Customer Details Box */}
+            <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2 text-xs">
+              <div className="flex items-center justify-between font-bold">
+                <span className="text-slate-500">Customer Name:</span>
+                <span className="text-slate-900 text-sm">{settleModalCust.customer_name}</span>
+              </div>
+              {settleModalCust.customer_phone && (
+                <div className="flex items-center justify-between font-bold">
+                  <span className="text-slate-500">Mobile:</span>
+                  <span className="text-slate-700 font-mono">{settleModalCust.customer_phone}</span>
+                </div>
+              )}
+              <div className="flex items-center justify-between font-bold">
+                <span className="text-slate-500">Pending Bills:</span>
+                <span className="text-slate-800">{settleModalCust.bills_count} bills</span>
+              </div>
+              <div className="flex items-center justify-between pt-2 border-t border-slate-200 font-black text-sm">
+                <span className="text-amber-900">Total Outstanding:</span>
+                <span className="text-emerald-800 text-base">{currency}{settleModalCust.total_balance.toFixed(2)}</span>
+              </div>
+            </div>
+
+            {/* Payment Method Selector */}
+            <div className="space-y-2">
+              <label className="text-xs font-black uppercase tracking-wider text-slate-700">
+                Payment Received Via:
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setSettlePaymentMethod('CASH')}
+                  className={`p-3 rounded-xl border-2 flex items-center justify-center space-x-2 text-xs font-black transition ${
+                    settlePaymentMethod === 'CASH'
+                      ? 'border-emerald-600 bg-emerald-50 text-emerald-900 shadow-xs'
+                      : 'border-slate-200 hover:border-slate-300 text-slate-700 bg-white'
+                  }`}
+                >
+                  <Wallet className="w-4 h-4 text-emerald-700" />
+                  <span>💵 Cash Drawer</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSettlePaymentMethod('UPI')}
+                  className={`p-3 rounded-xl border-2 flex items-center justify-center space-x-2 text-xs font-black transition ${
+                    settlePaymentMethod === 'UPI'
+                      ? 'border-blue-600 bg-blue-50 text-blue-900 shadow-xs'
+                      : 'border-slate-200 hover:border-slate-300 text-slate-700 bg-white'
+                  }`}
+                >
+                  <QrCode className="w-4 h-4 text-blue-700" />
+                  <span>📱 Online UPI</span>
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500 italic">
+                {settlePaymentMethod === 'CASH'
+                  ? 'Cash payment will immediately increment Today\'s Expected Cash in Drawer.'
+                  : 'UPI payment marks bills paid without adding physical cash to the counter drawer.'}
+              </p>
+            </div>
+
+            {/* Settlement Feedback */}
+            {settleFeedback && (
+              <div className={`p-3 rounded-xl text-xs font-bold ${
+                settleFeedback.type === 'success' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-rose-50 text-rose-800 border border-rose-200'
+              }`}>
+                {settleFeedback.message}
+              </div>
+            )}
+
+            {/* Action Buttons */}
+            <div className="flex items-center space-x-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setSettleModalCust(null)}
+                disabled={isSettling}
+                className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSettleUdhaar}
+                disabled={isSettling}
+                className="flex-1 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-black shadow-xs transition flex items-center justify-center space-x-1.5"
+              >
+                {isSettling ? (
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                ) : (
+                  <>
+                    <Check className="w-4 h-4" />
+                    <span>Confirm & Settle</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+          </div>
         </div>
       )}
 

@@ -1273,7 +1273,7 @@ app.get('/api/analytics', requireManagerRole, (req, res) => {
         COUNT(id) as bills_count,
         ROUND(COALESCE(SUM(total_amount), 0), 2) as revenue
       FROM orders
-      WHERE payment_status = 'PAID'
+      WHERE ${paidCondition}
       GROUP BY day_index, hour
     `).all();
 
@@ -1416,7 +1416,7 @@ app.get('/api/analytics', requireManagerRole, (req, res) => {
 
     const topProducts = topProductsRaw;
 
-    // 9. Slow-moving Products with 30-day stock velocity, times ordered, and days of stock left
+    // 9. Slow-moving Products with 30-day stock velocity, times ordered, and capital stuck
     const slowProducts = db.prepare(`
       SELECT p.id, p.name, p.category, p.stock, p.unit, p.selling_price, p.cost_price, p.low_stock_threshold,
              COALESCE(SUM(oi.quantity), 0) as units_sold_30d,
@@ -1428,19 +1428,23 @@ app.get('/api/analytics', requireManagerRole, (req, res) => {
       )
       WHERE COALESCE(p.is_active, 1) = 1
       GROUP BY p.id
-      ORDER BY units_sold_30d ASC, p.stock DESC
-      LIMIT 8
+      ORDER BY units_sold_30d ASC, (p.stock * p.cost_price) DESC
+      LIMIT 10
     `).all().map(p => {
       const velocity = p.units_sold_30d / 30; // true 30-day daily run rate
-      const daysOfStock = velocity > 0 ? Math.round(p.stock / velocity) : (p.stock > 0 ? 999 : 0);
+      const daysOfStock = velocity > 0 ? Math.round(p.stock / velocity) : 0;
+      const capitalStuck = Number((p.stock * p.cost_price).toFixed(2));
       return {
         ...p,
         units_sold: p.units_sold_30d,
         times_ordered: p.times_ordered_30d || 0,
         days_of_stock: daysOfStock,
+        capital_stuck: capitalStuck,
+        is_dead_stock: p.units_sold_30d === 0,
         needs_reorder: p.stock <= (p.low_stock_threshold || 5)
       };
     });
+    const totalCapitalStuck = Number(slowProducts.reduce((acc, p) => acc + (p.is_dead_stock ? p.capital_stuck : 0), 0).toFixed(2));
 
     // 10. Fast-mover Category performance & margin contribution
     const categorySalesRaw = db.prepare(`
@@ -1518,11 +1522,21 @@ app.get('/api/analytics', requireManagerRole, (req, res) => {
           total_balance: 0,
           bills_count: 0,
           oldest_bill_date: r.created_at,
-          max_age_days: r.age_days
+          max_age_days: r.age_days,
+          order_ids: [],
+          bills: []
         };
       }
-      udhaarCustomerMap[key].total_balance += r.total_amount;
+      udhaarCustomerMap[key].total_balance = Number((udhaarCustomerMap[key].total_balance + r.total_amount).toFixed(2));
       udhaarCustomerMap[key].bills_count += 1;
+      udhaarCustomerMap[key].order_ids.push(r.id);
+      udhaarCustomerMap[key].bills.push({
+        id: r.id,
+        order_number: r.order_number,
+        total_amount: r.total_amount,
+        created_at: r.created_at,
+        age_days: r.age_days
+      });
 
       if (r.age_days <= 7) aging_0_7 += r.total_amount;
       else if (r.age_days <= 30) aging_8_30 += r.total_amount;
@@ -1531,7 +1545,7 @@ app.get('/api/analytics', requireManagerRole, (req, res) => {
 
     const udhaarCustomers = Object.values(udhaarCustomerMap).sort((a, b) => b.total_balance - a.total_balance);
 
-    // 13. "Today at a Glance" Live Metrics (Regardless of period tab)
+    // 13. "Today at a Glance" Live Metrics & Galla Reconciliation
     const todayStats = db.prepare(`
       SELECT 
         COUNT(id) as today_orders,
@@ -1573,6 +1587,12 @@ app.get('/api/analytics', requireManagerRole, (req, res) => {
       SELECT COALESCE(SUM(total_amount), 0) as amount, COUNT(id) as count
       FROM orders
       WHERE payment_status = 'UNPAID' AND date(created_at, 'localtime') = date('now', 'localtime')
+    `).get();
+
+    const todayCancelled = db.prepare(`
+      SELECT COUNT(id) as count, COALESCE(SUM(total_amount), 0) as amount
+      FROM orders
+      WHERE payment_status = 'CANCELLED' AND date(created_at, 'localtime') = date('now', 'localtime')
     `).get();
 
     // 14. Inventory Health & Wholesalers
@@ -1623,10 +1643,11 @@ app.get('/api/analytics', requireManagerRole, (req, res) => {
     const daysOnHand = dailyCost > 0 ? Math.round(inventoryVal / dailyCost) : Math.round(inventoryVal / (cost || 1));
     const turnoverRatio = cost > 0 ? Number((cost / inventoryVal).toFixed(2)) : 0;
 
-    // 15. Actionable Supplier Reorder List (grouped by wholesaler)
+    // 15. Actionable Supplier Reorder List (grouped by wholesaler, with phone number)
     const lowStockProducts = db.prepare(`
       SELECT p.*,
-             COALESCE(s.supplier_name, 'Direct Wholesaler') as preferred_supplier
+             COALESCE(s.supplier_name, 'Direct Wholesaler') as preferred_supplier,
+             sup.phone as supplier_phone
       FROM products p
       LEFT JOIN (
         SELECT product_id, supplier_name, MAX(created_at)
@@ -1634,6 +1655,7 @@ app.get('/api/analytics', requireManagerRole, (req, res) => {
         WHERE change_type = 'STOCK_IN' AND supplier_name IS NOT NULL AND supplier_name != ''
         GROUP BY product_id
       ) s ON p.id = s.product_id
+      LEFT JOIN suppliers sup ON sup.name = s.supplier_name
       WHERE COALESCE(p.is_active, 1) = 1 AND p.stock <= (p.low_stock_threshold || 10)
       ORDER BY p.stock ASC
     `).all();
@@ -1644,6 +1666,7 @@ app.get('/api/analytics', requireManagerRole, (req, res) => {
       if (!reorderGroups[sup]) {
         reorderGroups[sup] = {
           supplier: sup,
+          supplier_phone: p.supplier_phone || '',
           items: [],
           total_estimated_cost: 0
         };
@@ -1678,7 +1701,17 @@ app.get('/api/analytics', requireManagerRole, (req, res) => {
         today_cash: Number(todayCash.toFixed(2)),
         today_upi: Number(todayUpi.toFixed(2)),
         today_udhaar_amount: Number(todayUdhaar.amount.toFixed(2)),
-        today_udhaar_count: todayUdhaar.count
+        today_udhaar_count: todayUdhaar.count,
+        cashDrawer: {
+          cash_sales: Number(todayCash.toFixed(2)),
+          upi_sales: Number(todayUpi.toFixed(2)),
+          udhaar_issued: Number(todayUdhaar.amount.toFixed(2)),
+          udhaar_bills: todayUdhaar.count,
+          cancelled_bills: todayCancelled.count,
+          cancelled_amount: Number(todayCancelled.amount.toFixed(2)),
+          expected_cash_in_drawer: Number(todayCash.toFixed(2)),
+          total_store_turnover: Number((todayStats.today_revenue + todayUdhaar.amount).toFixed(2))
+        }
       },
       summary: {
         total_orders: summary.total_orders,
@@ -1702,7 +1735,8 @@ app.get('/api/analytics', requireManagerRole, (req, res) => {
       inventory: {
         ...inventoryStats,
         turnover_ratio: turnoverRatio,
-        days_on_hand: daysOnHand
+        days_on_hand: daysOnHand,
+        total_capital_stuck: totalCapitalStuck
       },
       salesTrend,
       heatmap: {
@@ -1712,6 +1746,7 @@ app.get('/api/analytics', requireManagerRole, (req, res) => {
       topProducts,
       champions,
       slowProducts,
+      totalCapitalStuck,
       reorderList,
       categorySales,
       supplierSpending,
@@ -1760,6 +1795,41 @@ app.patch('/api/orders/:id/status', sensitiveActionLimiter, requireAuth, (req, r
     stmt.run(payment_status, finalMethod, upi_reference, id, id);
     const updated = db.prepare('SELECT * FROM orders WHERE id = ? OR order_number = ?').get(id, id);
     res.json({ success: true, order: updated });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Bulk or Single Udhaar Settlement
+app.post('/api/udhaar/settle', sensitiveActionLimiter, requireAuth, (req, res) => {
+  try {
+    const { order_ids, payment_method } = req.body;
+    if (!order_ids || !Array.isArray(order_ids) || order_ids.length === 0) {
+      return res.status(400).json({ error: 'Order IDs required for settlement' });
+    }
+    const rawMethod = (payment_method || 'CASH').toString().toUpperCase().trim();
+    const finalMethod = (rawMethod === 'UPI') ? 'UPI' : 'CASH';
+    const stmt = db.prepare(`
+      UPDATE orders 
+      SET payment_status = 'PAID',
+          payment_method = ?,
+          cashier_notes = CASE 
+            WHEN cashier_notes IS NULL OR cashier_notes = '' 
+            THEN 'Udhaar settled via ' || ? || ' on ' || datetime('now', 'localtime')
+            ELSE cashier_notes || ' [Udhaar settled via ' || ? || ']'
+          END
+      WHERE id = ? AND payment_status = 'UNPAID'
+    `);
+    const settleTx = db.transaction((ids) => {
+      let count = 0;
+      for (const id of ids) {
+        const info = stmt.run(finalMethod, finalMethod, finalMethod, id);
+        count += info.changes;
+      }
+      return count;
+    });
+    const settledCount = settleTx(order_ids);
+    res.json({ success: true, message: `Successfully settled ${settledCount} bill(s) as ${finalMethod}`, settledCount });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
