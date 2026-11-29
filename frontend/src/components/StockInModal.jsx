@@ -10,8 +10,6 @@ export default function StockInModal({
   onRefreshProducts,
   settings = {}
 }) {
-  if (!isOpen) return null;
-
   const currency = settings?.currency_symbol || '₹';
 
   // Available remembered suppliers from backend
@@ -50,6 +48,7 @@ export default function StockInModal({
 
   // Fetch remembered suppliers on modal open
   useEffect(() => {
+    if (!isOpen) return;
     async function fetchSuppliers() {
       try {
         const res = await fetch('/api/suppliers');
@@ -69,6 +68,7 @@ export default function StockInModal({
 
   // Reset or initialize on open
   useEffect(() => {
+    if (!isOpen) return;
     if (preselectedProduct) {
       setSelectedProductId(String(preselectedProduct.id));
       setProductSearchQuery(preselectedProduct.name);
@@ -100,6 +100,8 @@ export default function StockInModal({
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
+
+  if (!isOpen) return null;
 
   // Filter products for search
   const filteredProducts = products.filter(p => {

@@ -1418,7 +1418,8 @@ app.get('/api/analytics', requireManagerRole, (req, res) => {
       'UPI': '#2563EB',    // Blue
       'CASH': '#059669',   // Emerald
       'CARD': '#7C3AED',   // Purple
-      'CREDIT': '#D97706'  // Amber
+      'CREDIT': '#D97706', // Amber
+      'UDHAAR': '#D97706'  // Amber
     };
 
     const paymentMethods = paymentMethodsRaw.map(pm => ({

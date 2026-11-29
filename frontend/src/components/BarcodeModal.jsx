@@ -2,9 +2,9 @@ import React, { useState } from 'react';
 import { X, Printer, Tag } from 'lucide-react';
 
 export default function BarcodeModal({ isOpen, onClose, product, settings }) {
-  if (!isOpen || !product) return null;
-
   const [labelCount, setLabelCount] = useState(8);
+
+  if (!isOpen || !product) return null;
   const currency = settings?.currency_symbol || '₹';
   const storeName = settings?.store_name || 'Mani Devi General Store';
 

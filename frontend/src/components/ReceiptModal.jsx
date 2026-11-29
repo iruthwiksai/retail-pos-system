@@ -1,10 +1,17 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState, useEffect } from 'react';
 import { X, Printer, Share2 } from 'lucide-react';
 
 export default function ReceiptModal({ isOpen, onClose, order, settings }) {
-  if (!isOpen || !order) return null;
-
   const receiptRef = useRef();
+  const [manualPhone, setManualPhone] = useState('');
+
+  useEffect(() => {
+    if (isOpen) {
+      setManualPhone(order?.customer_phone || '');
+    }
+  }, [isOpen, order?.customer_phone]);
+
+  if (!isOpen || !order) return null;
 
   const storeName = settings.store_name || 'Mani Devi General Store';
   const storeAddress = settings.store_address || 'Main Market Road';
@@ -30,12 +37,17 @@ export default function ReceiptModal({ isOpen, onClose, order, settings }) {
   const orderDate = parseDate(order.created_at);
 
   const handleWhatsAppShare = () => {
-    if (!order.customer_phone) {
-      alert('No customer phone number recorded for this bill.');
+    const targetPhone = (order.customer_phone || manualPhone || '').trim();
+    if (!targetPhone) {
+      alert('Please enter customer phone number to send WhatsApp bill.');
       return;
     }
 
-    const cleanPhone = order.customer_phone.replace(/\D/g, '');
+    const cleanPhone = targetPhone.replace(/\D/g, '');
+    if (cleanPhone.length < 10) {
+      alert('Please enter a valid 10-digit mobile number.');
+      return;
+    }
     const fullPhone = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
 
     let msg = `*--- ${storeName.toUpperCase()} ---*\n`;
@@ -80,16 +92,16 @@ export default function ReceiptModal({ isOpen, onClose, order, settings }) {
         </div>
 
         {/* Action Toolbar */}
-        <div className="bg-slate-100 px-5 py-3 border-b border-slate-200 flex items-center justify-between no-print gap-3">
-          <button
-            onClick={handlePrint}
-            className="flex-1 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-sm font-bold py-2.5 px-3 rounded-xl flex items-center justify-center space-x-2 shadow-xs transition"
-          >
-            <Printer className="w-5 h-5 text-emerald-600" />
-            <span>Print / Save PDF</span>
-          </button>
+        <div className="bg-slate-100 px-5 py-3 border-b border-slate-200 space-y-2 no-print">
+          <div className="flex items-center justify-between gap-3">
+            <button
+              onClick={handlePrint}
+              className="flex-1 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-sm font-bold py-2.5 px-3 rounded-xl flex items-center justify-center space-x-2 shadow-xs transition"
+            >
+              <Printer className="w-5 h-5 text-emerald-600" />
+              <span>Print / Save PDF</span>
+            </button>
 
-          {order.customer_phone && (
             <button
               onClick={handleWhatsAppShare}
               className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold py-2.5 px-3 rounded-xl flex items-center justify-center space-x-2 shadow-xs transition"
@@ -97,6 +109,15 @@ export default function ReceiptModal({ isOpen, onClose, order, settings }) {
               <Share2 className="w-5 h-5" />
               <span>WhatsApp Bill</span>
             </button>
+          </div>
+          {!order.customer_phone && (
+            <input
+              type="tel"
+              placeholder="Enter customer WhatsApp mobile (10 digits)..."
+              value={manualPhone}
+              onChange={(e) => setManualPhone(e.target.value)}
+              className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
           )}
         </div>
 

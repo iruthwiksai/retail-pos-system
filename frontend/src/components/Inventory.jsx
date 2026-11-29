@@ -65,13 +65,11 @@ export default function Inventory({ products, onRefreshProducts, settings }) {
   });
 
   const handleDelete = async (id, name) => {
-    const pin = window.prompt(`Enter 4-digit Manager PIN to delete/archive "${name}":`, '1234');
-    if (!pin) return;
+    if (!window.confirm(`Are you sure you want to delete/archive "${name}"?`)) return;
 
     try {
       const res = await fetch(`/api/products/${id}`, {
-        method: 'DELETE',
-        headers: { 'x-manager-pin': pin }
+        method: 'DELETE'
       });
       const data = await res.json();
       if (res.ok) {

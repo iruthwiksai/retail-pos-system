@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Search, Calendar, Eye, Share2, Download, RefreshCw, FileText, CheckCircle2, Clock, BookOpen, AlertCircle, Trash2 } from 'lucide-react';
 
-export default function OrdersHistory({ onSelectOrder, settings }) {
+export default function OrdersHistory({ onSelectOrder, settings, isManager = false }) {
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -70,15 +70,21 @@ export default function OrdersHistory({ onSelectOrder, settings }) {
     }
   };
 
-  // Void / Cancel order with Manager PIN protection
+  // Void / Cancel order with Owner authorization
   const handleCancelOrder = async (orderId, orderNum) => {
-    const pin = window.prompt(`Enter 4-digit Manager PIN to void/cancel order ${orderNum}:`, '1234');
-    if (!pin) return;
+    let headers = {};
+    if (isManager) {
+      if (!window.confirm(`Void/cancel order ${orderNum} and restore stock to inventory?`)) return;
+    } else {
+      const pin = window.prompt(`Enter 6-digit Owner PIN to void/cancel order ${orderNum}:`, '');
+      if (!pin) return;
+      headers['x-manager-pin'] = pin.trim();
+    }
 
     try {
       const res = await fetch(`/api/orders/${orderId}`, {
         method: 'DELETE',
-        headers: { 'x-manager-pin': pin }
+        headers
       });
       const data = await res.json();
       if (res.ok) {
@@ -105,7 +111,7 @@ export default function OrdersHistory({ onSelectOrder, settings }) {
 
       let msg = `*--- ${settings.store_name || 'Mani Devi General Store'} ---*\n`;
       msg += `🧾 *Tax Invoice:* ${fullOrder.order_number}\n`;
-      msg += `📅 *Date:* ${new Date(fullOrder.created_at).toLocaleString('en-IN')}\n\n`;
+      msg += `📅 *Date:* ${parseDate(fullOrder.created_at).toLocaleString('en-IN')}\n\n`;
       msg += `*Items Purchased:*\n`;
 
       (fullOrder.items || []).forEach((item, idx) => {

@@ -42,13 +42,46 @@ export default function App() {
   const [settings, setSettings] = useState({});
   const [loading, setLoading] = useState(true);
 
-  // Multi-Bill Slots with generated Order IDs in the cart itself!
-  const [activeSlot, setActiveSlot] = useState(0);
-  const [slots, setSlots] = useState([
+  // Multi-Bill Slots persisted to localStorage so active bills survive accidental refresh
+  const defaultSlots = [
     { id: 0, orderNumber: '', cart: [], customerName: '', customerPhone: '' },
     { id: 1, orderNumber: '', cart: [], customerName: '', customerPhone: '' },
     { id: 2, orderNumber: '', cart: [], customerName: '', customerPhone: '' }
-  ]);
+  ];
+
+  const [activeSlot, setActiveSlot] = useState(() => {
+    try {
+      const savedIdx = Number(localStorage.getItem('pos_active_slot'));
+      return [0, 1, 2].includes(savedIdx) ? savedIdx : 0;
+    } catch (e) {
+      return 0;
+    }
+  });
+
+  const [slots, setSlots] = useState(() => {
+    try {
+      const saved = localStorage.getItem('pos_bill_slots');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length === 3) {
+          return parsed;
+        }
+      }
+    } catch (e) {}
+    return defaultSlots;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('pos_bill_slots', JSON.stringify(slots));
+    } catch (e) {}
+  }, [slots]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('pos_active_slot', String(activeSlot));
+    } catch (e) {}
+  }, [activeSlot]);
 
   // Modals
   const [isPaymentOpen, setIsPaymentOpen] = useState(false);
@@ -323,6 +356,7 @@ export default function App() {
             <OrdersHistory
               onSelectOrder={handleSelectOrderFromHistory}
               settings={settings}
+              isManager={isManager}
             />
           </Suspense>
         )}

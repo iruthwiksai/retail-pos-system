@@ -2,8 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { X, Settings, Store, QrCode, Save, Check, ShieldCheck, Download, Ban } from 'lucide-react';
 
 export default function SettingsModal({ isOpen, onClose, settings, onSaveSettings }) {
-  if (!isOpen) return null;
-
   const [formData, setFormData] = useState({
     store_name: '',
     store_tagline: '',
@@ -42,6 +40,8 @@ export default function SettingsModal({ isOpen, onClose, settings, onSaveSetting
       setBlockStaff(settings.block_staff_access === 'true');
     }
   }, [settings]);
+
+  if (!isOpen) return null;
 
   const handleChange = (e) => {
     const { name, value } = e.target;

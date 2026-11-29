@@ -2,8 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { X, Plus, PackageCheck } from 'lucide-react';
 
 export default function AddProductModal({ isOpen, onClose, productToEdit, onSuccess, settings }) {
-  if (!isOpen) return null;
-
   const [barcode, setBarcode] = useState('');
   const [name, setName] = useState('');
   const [category, setCategory] = useState('Grains & Flours');
@@ -39,7 +37,9 @@ export default function AddProductModal({ isOpen, onClose, productToEdit, onSucc
       setLowStockThreshold('5');
       setImageUrl('');
     }
-  }, [productToEdit]);
+  }, [productToEdit, isOpen]);
+
+  if (!isOpen) return null;
 
   const handleSubmit = async (e) => {
     e.preventDefault();

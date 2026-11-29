@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { X, QrCode, Banknote, CreditCard, CheckCircle2, Copy, Check, BookOpen } from 'lucide-react';
 
@@ -13,13 +13,23 @@ export default function UpiPaymentModal({
   onConfirmOrder,
   isSubmitting
 }) {
-  if (!isOpen) return null;
-
   const [paymentMethod, setPaymentMethod] = useState('UPI');
   const [cashTendered, setCashTendered] = useState(totalAmount);
   const [upiRef, setUpiRef] = useState('');
   const [copied, setCopied] = useState(false);
   const [cashierNotes, setCashierNotes] = useState('');
+
+  useEffect(() => {
+    if (isOpen) {
+      setPaymentMethod('UPI');
+      setCashTendered(totalAmount);
+      setUpiRef('');
+      setCopied(false);
+      setCashierNotes('');
+    }
+  }, [isOpen, totalAmount]);
+
+  if (!isOpen) return null;
 
   const upiId = settings.upi_id || 'manidevi@upi';
   const upiName = settings.upi_name || settings.store_name || 'Mani Devi General Store';
