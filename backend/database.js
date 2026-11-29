@@ -27,6 +27,7 @@ function initDatabase() {
       mrp REAL NOT NULL,
       stock REAL NOT NULL DEFAULT 0,
       low_stock_threshold REAL DEFAULT 5,
+      units_per_case INTEGER DEFAULT 1,
       image_url TEXT,
       is_active INTEGER NOT NULL DEFAULT 1,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -93,6 +94,12 @@ function initDatabase() {
 
   try {
     db.exec("ALTER TABLE products ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1");
+  } catch (e) {
+    // Column already exists
+  }
+
+  try {
+    db.exec("ALTER TABLE products ADD COLUMN units_per_case INTEGER DEFAULT 1");
   } catch (e) {
     // Column already exists
   }

@@ -36,6 +36,10 @@ export default function StockInModal({
 
   const [incomingStock, setIncomingStock] = useState('');
   const [costPerUnit, setCostPerUnit] = useState('');
+  const [purchaseMode, setPurchaseMode] = useState('UNIT'); // 'UNIT' or 'CASE'
+  const [caseQty, setCaseQty] = useState('');
+  const [unitsPerCase, setUnitsPerCase] = useState('1');
+  const [costPerCase, setCostPerCase] = useState('');
   const [notes, setNotes] = useState('');
 
   // Status flags
@@ -74,11 +78,26 @@ export default function StockInModal({
       setProductSearchQuery(preselectedProduct.name);
       setCostPerUnit(String(preselectedProduct.cost_price || ''));
       setIncomingStock('');
+      if (preselectedProduct.units_per_case && Number(preselectedProduct.units_per_case) > 1) {
+        setPurchaseMode('CASE');
+        setUnitsPerCase(String(preselectedProduct.units_per_case));
+        setCaseQty('1');
+        setCostPerCase(String(Number((preselectedProduct.cost_price * preselectedProduct.units_per_case).toFixed(2))));
+      } else {
+        setPurchaseMode('UNIT');
+        setUnitsPerCase('1');
+        setCaseQty('');
+        setCostPerCase('');
+      }
     } else {
       setSelectedProductId('');
       setProductSearchQuery('');
       setCostPerUnit('');
       setIncomingStock('');
+      setPurchaseMode('UNIT');
+      setCaseQty('');
+      setUnitsPerCase('1');
+      setCostPerCase('');
     }
     setShowNewProdForm(false);
     setNewProductName('');
@@ -121,6 +140,21 @@ export default function StockInModal({
     setShowNewProdForm(false);
     setNewProductName('');
     setCostPerUnit(String(prod.cost_price || ''));
+    if (prod.units_per_case && Number(prod.units_per_case) > 1) {
+      setPurchaseMode('CASE');
+      setUnitsPerCase(String(prod.units_per_case));
+      setCaseQty('1');
+      if (prod.cost_price > 0) {
+        setCostPerCase(String(Number((prod.cost_price * prod.units_per_case).toFixed(2))));
+      } else {
+        setCostPerCase('');
+      }
+    } else {
+      setPurchaseMode('UNIT');
+      setUnitsPerCase('1');
+      setCaseQty('');
+      setCostPerCase('');
+    }
     setIsSearchDropdownOpen(false);
   };
 
@@ -129,6 +163,10 @@ export default function StockInModal({
     setSelectedProductId('');
     setProductSearchQuery('');
     setCostPerUnit('');
+    setPurchaseMode('UNIT');
+    setCaseQty('');
+    setUnitsPerCase('1');
+    setCostPerCase('');
     setIsSearchDropdownOpen(false);
   };
 
@@ -141,10 +179,21 @@ export default function StockInModal({
     ? `${activeExistingProduct.stock} ${activeExistingProduct.unit}`
     : (isNewProductMode ? '0 (New)' : '—');
 
-  // Total cost for current item: incomingStock * costPerUnit (Declared first to avoid ReferenceError TDZ)
+  // Math Calculations: Unit vs Wholesale Case
   const qtyNum = Number(incomingStock) || 0;
   const costNum = Number(costPerUnit) || 0;
-  const currentTotalCost = qtyNum * costNum;
+
+  const numCases = Number(caseQty) || 0;
+  const packSize = Number(unitsPerCase) > 0 ? Number(unitsPerCase) : 1;
+  const caseCost = Number(costPerCase) || 0;
+
+  const finalQty = purchaseMode === 'CASE' ? (numCases * packSize) : qtyNum;
+  const finalUnitCost = purchaseMode === 'CASE'
+    ? (packSize > 0 && caseCost > 0 ? Number((caseCost / packSize).toFixed(2)) : 0)
+    : costNum;
+  const finalTotalCost = purchaseMode === 'CASE'
+    ? Number((numCases * caseCost).toFixed(2))
+    : Number((qtyNum * costNum).toFixed(2));
 
   // Dynamic replenishment analysis: velocity & shelf threshold cover
   const calculateSuggestedRestock = (prod) => {
@@ -159,19 +208,19 @@ export default function StockInModal({
 
   // Active pricing & margin calculation
   const activeSellingPrice = isNewProductMode
-    ? (newProductSellingPrice !== '' ? Number(newProductSellingPrice) : Number((costNum * 1.25).toFixed(2)))
+    ? (newProductSellingPrice !== '' ? Number(newProductSellingPrice) : Number((finalUnitCost * 1.25).toFixed(2)))
     : (activeExistingProduct?.selling_price || 0);
 
-  const profitPerUnit = activeSellingPrice - costNum;
+  const profitPerUnit = activeSellingPrice - finalUnitCost;
   const marginPercent = activeSellingPrice > 0
     ? ((profitPerUnit / activeSellingPrice) * 100).toFixed(1)
     : null;
-  const markupPercent = costNum > 0
-    ? ((profitPerUnit / costNum) * 100).toFixed(1)
+  const markupPercent = finalUnitCost > 0
+    ? ((profitPerUnit / finalUnitCost) * 100).toFixed(1)
     : null;
 
   // Running Final Vendor Amount
-  const billTotalAmount = billItems.reduce((acc, item) => acc + (Number(item.quantity) * Number(item.cost_price)), 0);
+  const billTotalAmount = billItems.reduce((acc, item) => acc + Number(item.totalCost || (Number(item.quantity) * Number(item.cost_price))), 0);
 
   // Add product to vendor bill (Left Action)
   const handleAddProductToVendorBill = async () => {
@@ -180,14 +229,28 @@ export default function StockInModal({
       return;
     }
 
-    if (!incomingStock || Number(incomingStock) <= 0) {
-      alert('Please enter a valid incoming stock quantity (> 0).');
-      return;
-    }
-
-    if (costPerUnit === '' || Number(costPerUnit) < 0) {
-      alert('Please enter a valid cost per 1 unit.');
-      return;
+    if (purchaseMode === 'CASE') {
+      if (!caseQty || numCases <= 0) {
+        alert('Please enter a valid number of cases (> 0).');
+        return;
+      }
+      if (!unitsPerCase || packSize <= 0) {
+        alert('Please enter how many units are in 1 case (> 0).');
+        return;
+      }
+      if (costPerCase === '' || caseCost < 0) {
+        alert('Please enter a valid wholesale cost per case.');
+        return;
+      }
+    } else {
+      if (!incomingStock || qtyNum <= 0) {
+        alert('Please enter a valid incoming stock quantity (> 0).');
+        return;
+      }
+      if (costPerUnit === '' || costNum < 0) {
+        alert('Please enter a valid cost per 1 unit.');
+        return;
+      }
     }
 
     setAddingProductToBill(true);
@@ -199,15 +262,16 @@ export default function StockInModal({
 
       if (isNewProductMode) {
         // Register new product in SQLite database immediately
-        const sellingPrice = newProductSellingPrice !== '' ? Number(newProductSellingPrice) : Number((costNum * 1.25).toFixed(2));
+        const sellingPrice = newProductSellingPrice !== '' ? Number(newProductSellingPrice) : Number((finalUnitCost * 1.25).toFixed(2));
         const newProdPayload = {
           name: newProductName.trim(),
           category: newProductCategory || 'General',
           unit: newProductUnit || 'pcs',
-          cost_price: costNum,
+          cost_price: finalUnitCost,
           selling_price: sellingPrice,
           mrp: sellingPrice,
-          stock: 0
+          stock: 0,
+          units_per_case: purchaseMode === 'CASE' ? packSize : 1
         };
 
         const res = await fetch('/api/products', {
@@ -238,11 +302,17 @@ export default function StockInModal({
         productId: finalProductId,
         name: finalProductName,
         unit: finalUnit,
-        quantity: qtyNum,
-        cost_price: costNum,
-        totalCost: currentTotalCost,
+        quantity: finalQty,
+        cost_price: finalUnitCost,
+        totalCost: finalTotalCost,
+        isCasePurchase: purchaseMode === 'CASE',
+        caseQty: purchaseMode === 'CASE' ? numCases : null,
+        unitsPerCase: purchaseMode === 'CASE' ? packSize : null,
+        casePrice: purchaseMode === 'CASE' ? caseCost : null,
         imageUrl: activeExistingProduct?.image_url || null,
-        notes: notes.trim()
+        notes: purchaseMode === 'CASE'
+          ? `Wholesale Case: ${numCases} cases × ${packSize} ${finalUnit} @ ${currency}${caseCost}/case${notes.trim() ? ` (${notes.trim()})` : ''}`
+          : notes.trim()
       };
 
       setBillItems(prev => [...prev, newItem]);
@@ -255,6 +325,10 @@ export default function StockInModal({
       setNewProductSellingPrice('');
       setIncomingStock('');
       setCostPerUnit('');
+      setCaseQty('');
+      setUnitsPerCase('1');
+      setCostPerCase('');
+      setPurchaseMode('UNIT');
       setNotes('');
       setIsSearchDropdownOpen(false);
     } catch (err) {
@@ -268,11 +342,22 @@ export default function StockInModal({
   const handleUpdateBillItemQty = (index, delta) => {
     setBillItems(prev => prev.map((item, i) => {
       if (i !== index) return item;
+      if (item.isCasePurchase && item.unitsPerCase > 0) {
+        const newCases = Math.max(1, (item.caseQty || 1) + delta);
+        const newQty = newCases * item.unitsPerCase;
+        const newTotal = Number((newCases * (item.casePrice || (item.cost_price * item.unitsPerCase))).toFixed(2));
+        return {
+          ...item,
+          caseQty: newCases,
+          quantity: newQty,
+          totalCost: newTotal
+        };
+      }
       const newQty = Math.max(0.1, Number((item.quantity + delta).toFixed(2)));
       return {
         ...item,
         quantity: newQty,
-        totalCost: newQty * item.cost_price
+        totalCost: Number((newQty * item.cost_price).toFixed(2))
       };
     }));
   };
@@ -313,7 +398,9 @@ export default function StockInModal({
         items: billItems.map(it => ({
           product_id: it.productId,
           quantity: it.quantity,
-          cost_price: it.cost_price
+          cost_price: it.cost_price,
+          units_per_case: it.unitsPerCase || null,
+          notes: it.notes || ''
         }))
       };
 
@@ -355,6 +442,10 @@ export default function StockInModal({
     setNewProductSellingPrice('');
     setIncomingStock('');
     setCostPerUnit('');
+    setPurchaseMode('UNIT');
+    setCaseQty('');
+    setUnitsPerCase('1');
+    setCostPerCase('');
     setNotes('');
     setIsSearchDropdownOpen(false);
   };
@@ -561,51 +652,158 @@ export default function StockInModal({
                 </div>
               )}
 
-              {/* 2. INCOMING STOCK & COST PER 1 UNIT (without +5 +10 steppers) */}
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-xs sm:text-sm font-extrabold text-slate-800 mb-1">
-                    Incoming Stock *
-                  </label>
-                  <div className="relative">
-                    <input
-                      type="number"
-                      min="0.1"
-                      step="any"
-                      placeholder="e.g. 10"
-                      value={incomingStock}
-                      onChange={(e) => setIncomingStock(e.target.value)}
-                      className="w-full px-3.5 py-2.5 text-base sm:text-lg font-black text-slate-900 bg-white border-2 border-slate-300 rounded-xl focus:border-emerald-600 outline-none"
-                    />
-                    <span className="absolute right-3 top-3 text-xs font-bold text-slate-400 uppercase">
-                      {activeExistingProduct?.unit || newProductUnit}
-                    </span>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs sm:text-sm font-extrabold text-slate-800 mb-1">
-                    Cost per 1 unit *
-                  </label>
-                  <div className="relative">
-                    <span className="absolute left-3 top-2.5 text-sm font-bold text-slate-400">
-                      {currency}
-                    </span>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      placeholder="e.g. 50"
-                      value={costPerUnit}
-                      onChange={(e) => setCostPerUnit(e.target.value)}
-                      className="w-full pl-7 pr-3.5 py-2.5 text-base sm:text-lg font-black text-slate-900 bg-white border-2 border-slate-300 rounded-xl focus:border-emerald-600 outline-none"
-                    />
-                  </div>
-                </div>
+              {/* Purchase Mode Toggle: Single Units vs Wholesale Case */}
+              <div className="flex bg-slate-200/80 p-1 rounded-xl text-xs font-black">
+                <button
+                  type="button"
+                  onClick={() => setPurchaseMode('UNIT')}
+                  className={`flex-1 py-1.5 rounded-lg flex items-center justify-center space-x-1.5 transition ${
+                    purchaseMode === 'UNIT'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <span>Single Retail Units</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPurchaseMode('CASE')}
+                  className={`flex-1 py-1.5 rounded-lg flex items-center justify-center space-x-1.5 transition ${
+                    purchaseMode === 'CASE'
+                      ? 'bg-emerald-800 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Package className="w-3.5 h-3.5 text-yellow-300" />
+                  <span>📦 Buy by Case / Carton</span>
+                </button>
               </div>
 
+              {/* Dynamic Inputs depending on Purchase Mode */}
+              {purchaseMode === 'CASE' ? (
+                /* CASE / CARTON INWARD FORM */
+                <div className="space-y-2.5 p-3 bg-emerald-50/70 border-2 border-emerald-300 rounded-xl animate-fadeIn">
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-black text-slate-800 mb-1">
+                        Cases Received *
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        step="1"
+                        placeholder="e.g. 2"
+                        value={caseQty}
+                        onChange={(e) => setCaseQty(e.target.value)}
+                        className="w-full px-3 py-2 text-base font-black text-slate-900 bg-white border-2 border-slate-300 rounded-lg focus:border-emerald-600 outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-black text-slate-800 mb-1">
+                        Units in 1 Case *
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        step="1"
+                        placeholder="e.g. 24"
+                        value={unitsPerCase}
+                        onChange={(e) => setUnitsPerCase(e.target.value)}
+                        className="w-full px-3 py-2 text-base font-black text-slate-900 bg-white border-2 border-slate-300 rounded-lg focus:border-emerald-600 outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-black text-slate-800 mb-1">
+                        Cost / Case *
+                      </label>
+                      <div className="relative">
+                        <span className="absolute left-2.5 top-2 text-xs font-bold text-slate-400">
+                          {currency}
+                        </span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          placeholder="e.g. 720"
+                          value={costPerCase}
+                          onChange={(e) => setCostPerCase(e.target.value)}
+                          className="w-full pl-6 pr-2 py-2 text-base font-black text-slate-900 bg-white border-2 border-slate-300 rounded-lg focus:border-emerald-600 outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Live Case Breakdown Card */}
+                  <div className="bg-white p-2.5 rounded-lg border border-emerald-200 text-xs space-y-1">
+                    <div className="flex items-center justify-between font-extrabold text-emerald-950">
+                      <span>📦 Shelf Stock Added:</span>
+                      <span className="text-sm font-black text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded">
+                        {finalQty} {activeExistingProduct?.unit || newProductUnit}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between font-bold text-slate-600">
+                      <span>True Cost per 1 {activeExistingProduct?.unit || newProductUnit}:</span>
+                      <span className="font-mono font-black text-slate-900">
+                        {currency}{finalUnitCost.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between font-bold text-slate-600 pt-1 border-t border-slate-100">
+                      <span>Wholesaler Line Total:</span>
+                      <span className="font-mono font-black text-emerald-900 text-sm">
+                        {currency}{finalTotalCost.toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                /* SINGLE UNIT INWARD FORM */
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs sm:text-sm font-extrabold text-slate-800 mb-1">
+                      Incoming Stock *
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        min="0.1"
+                        step="any"
+                        placeholder="e.g. 10"
+                        value={incomingStock}
+                        onChange={(e) => setIncomingStock(e.target.value)}
+                        className="w-full px-3.5 py-2.5 text-base sm:text-lg font-black text-slate-900 bg-white border-2 border-slate-300 rounded-xl focus:border-emerald-600 outline-none"
+                      />
+                      <span className="absolute right-3 top-3 text-xs font-bold text-slate-400 uppercase">
+                        {activeExistingProduct?.unit || newProductUnit}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs sm:text-sm font-extrabold text-slate-800 mb-1">
+                      Cost per 1 unit *
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3 top-2.5 text-sm font-bold text-slate-400">
+                        {currency}
+                      </span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        placeholder="e.g. 50"
+                        value={costPerUnit}
+                        onChange={(e) => setCostPerUnit(e.target.value)}
+                        className="w-full pl-7 pr-3.5 py-2.5 text-base sm:text-lg font-black text-slate-900 bg-white border-2 border-slate-300 rounded-xl focus:border-emerald-600 outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Expected Profit Margin Breakdown */}
-              {activeSellingPrice > 0 && costNum > 0 && (
+              {activeSellingPrice > 0 && finalUnitCost > 0 && (
                 <div className={`p-2.5 rounded-xl border flex items-center justify-between text-xs transition animate-fadeIn ${
                   Number(marginPercent) >= 20 ? 'bg-emerald-50/90 border-emerald-300 text-emerald-950' :
                   Number(marginPercent) >= 10 ? 'bg-blue-50/90 border-blue-300 text-blue-950' :
@@ -649,10 +847,10 @@ export default function StockInModal({
 
                 <div>
                   <label className="block text-xs sm:text-sm font-extrabold text-slate-800 mb-1">
-                    Total Cost
+                    Total Line Cost
                   </label>
                   <div className="px-3.5 py-2.5 bg-emerald-50 border-2 border-emerald-300 rounded-xl text-sm sm:text-base font-black text-emerald-900">
-                    {currency}{currentTotalCost.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {currency}{finalTotalCost.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </div>
                 </div>
               </div>
@@ -759,7 +957,18 @@ export default function StockInModal({
                                   <Package className="w-3.5 h-3.5" />
                                 </div>
                               )}
-                              <span className="truncate">{item.name}</span>
+                              <div className="min-w-0">
+                                <span className="truncate block font-bold text-slate-900">{item.name}</span>
+                                {item.isCasePurchase ? (
+                                  <span className="text-[10px] text-emerald-800 font-extrabold block truncate">
+                                    📦 {item.caseQty} cases × {item.unitsPerCase} {item.unit} (@ {currency}{item.casePrice}/cs)
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] text-slate-500 font-medium block">
+                                    {currency}{item.cost_price.toFixed(2)} / {item.unit}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </td>
 
@@ -770,18 +979,25 @@ export default function StockInModal({
                                 type="button"
                                 onClick={() => handleUpdateBillItemQty(idx, -1)}
                                 className="w-5 h-5 rounded bg-slate-100 hover:bg-rose-100 hover:text-rose-700 text-slate-700 font-black text-xs flex items-center justify-center border border-slate-200 transition active:scale-90"
-                                title="Decrease quantity (-1)"
+                                title={item.isCasePurchase ? "Decrease 1 case" : "Decrease quantity (-1)"}
                               >
                                 -
                               </button>
-                              <span className="font-black text-xs text-slate-900 px-1 min-w-[28px] text-center">
-                                {item.quantity}
-                              </span>
+                              <div className="px-1 min-w-[32px] text-center leading-tight">
+                                <span className="font-black text-xs text-slate-900 block">
+                                  {item.quantity}
+                                </span>
+                                {item.isCasePurchase && (
+                                  <span className="text-[9px] text-emerald-800 font-extrabold block">
+                                    ({item.caseQty} cs)
+                                  </span>
+                                )}
+                              </div>
                               <button
                                 type="button"
                                 onClick={() => handleUpdateBillItemQty(idx, 1)}
                                 className="w-5 h-5 rounded bg-slate-100 hover:bg-emerald-100 hover:text-emerald-800 text-slate-700 font-black text-xs flex items-center justify-center border border-slate-200 transition active:scale-90"
-                                title="Increase quantity (+1)"
+                                title={item.isCasePurchase ? "Increase 1 case" : "Increase quantity (+1)"}
                               >
                                 +
                               </button>

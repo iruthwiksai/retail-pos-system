@@ -10,6 +10,7 @@ export default function AddProductModal({ isOpen, onClose, productToEdit, onSucc
   const [sellingPrice, setSellingPrice] = useState('');
   const [stock, setStock] = useState('10');
   const [lowStockThreshold, setLowStockThreshold] = useState('5');
+  const [unitsPerCase, setUnitsPerCase] = useState('1');
   const [imageUrl, setImageUrl] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -25,6 +26,7 @@ export default function AddProductModal({ isOpen, onClose, productToEdit, onSucc
       setSellingPrice(String(productToEdit.selling_price || ''));
       setStock(String(productToEdit.stock || '0'));
       setLowStockThreshold(String(productToEdit.low_stock_threshold || '5'));
+      setUnitsPerCase(String(productToEdit.units_per_case || '1'));
       setImageUrl(productToEdit.image_url || '');
     } else {
       setBarcode('');
@@ -35,6 +37,7 @@ export default function AddProductModal({ isOpen, onClose, productToEdit, onSucc
       setSellingPrice('');
       setStock('20');
       setLowStockThreshold('5');
+      setUnitsPerCase('1');
       setImageUrl('');
     }
   }, [productToEdit, isOpen]);
@@ -60,6 +63,7 @@ export default function AddProductModal({ isOpen, onClose, productToEdit, onSucc
         mrp: Number(sellingPrice),
         stock: Math.max(0, Number(stock) || 0),
         low_stock_threshold: Number(lowStockThreshold) || 5,
+        units_per_case: Number(unitsPerCase) > 1 ? Math.round(Number(unitsPerCase)) : 1,
         image_url: imageUrl.trim() || undefined
       };
 
@@ -208,7 +212,7 @@ export default function AddProductModal({ isOpen, onClose, productToEdit, onSucc
           </div>
 
           {/* Stock & Unit */}
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
               <label className="block font-bold text-slate-700 mb-1">
                 Unit
@@ -251,6 +255,22 @@ export default function AddProductModal({ isOpen, onClose, productToEdit, onSucc
                 value={lowStockThreshold}
                 onChange={(e) => setLowStockThreshold(e.target.value)}
                 className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label className="block font-bold text-slate-700 mb-1" title="How many retail units come in 1 wholesaler case/carton">
+                Units / Case
+              </label>
+              <input
+                type="number"
+                min="1"
+                step="1"
+                placeholder="e.g. 24"
+                value={unitsPerCase}
+                onChange={(e) => setUnitsPerCase(e.target.value)}
+                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                title="Wholesaler carton packing size"
               />
             </div>
           </div>

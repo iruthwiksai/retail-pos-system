@@ -568,16 +568,17 @@ app.get('/api/products/categories', requireAuth, (req, res) => {
 
 app.post('/api/products', sensitiveActionLimiter, requireManagerRole, (req, res) => {
   try {
-    const { barcode, name, category, unit, cost_price, selling_price, mrp, stock, low_stock_threshold, image_url } = req.body;
+    const { barcode, name, category, unit, cost_price, selling_price, mrp, stock, low_stock_threshold, units_per_case, image_url } = req.body;
     if (!name || cost_price === undefined || selling_price === undefined || mrp === undefined) {
       return res.status(400).json({ error: 'Name, Cost Price, Selling Price and MRP are required' });
     }
 
     const cleanBarcode = barcode && barcode.trim() !== '' ? barcode.trim() : `AUTO-${Date.now().toString().slice(-8)}`;
+    const casePack = Number(units_per_case) > 1 ? Math.round(Number(units_per_case)) : 1;
 
     const stmt = db.prepare(`
-      INSERT INTO products (barcode, name, category, unit, cost_price, selling_price, mrp, stock, low_stock_threshold, image_url)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO products (barcode, name, category, unit, cost_price, selling_price, mrp, stock, low_stock_threshold, units_per_case, image_url)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const result = stmt.run(
@@ -590,6 +591,7 @@ app.post('/api/products', sensitiveActionLimiter, requireManagerRole, (req, res)
       Number(mrp),
       Number(stock) || 0,
       Number(low_stock_threshold) || 5,
+      casePack,
       image_url || null
     );
 
@@ -610,11 +612,12 @@ app.post('/api/products', sensitiveActionLimiter, requireManagerRole, (req, res)
 app.put('/api/products/:id', sensitiveActionLimiter, requireManagerRole, (req, res) => {
   try {
     const { id } = req.params;
-    const { barcode, name, category, unit, cost_price, selling_price, mrp, stock, low_stock_threshold, image_url } = req.body;
+    const { barcode, name, category, unit, cost_price, selling_price, mrp, stock, low_stock_threshold, units_per_case, image_url } = req.body;
+    const casePack = Number(units_per_case) > 1 ? Math.round(Number(units_per_case)) : 1;
 
     const stmt = db.prepare(`
       UPDATE products
-      SET barcode = ?, name = ?, category = ?, unit = ?, cost_price = ?, selling_price = ?, mrp = ?, stock = ?, low_stock_threshold = ?, image_url = COALESCE(?, image_url), updated_at = CURRENT_TIMESTAMP
+      SET barcode = ?, name = ?, category = ?, unit = ?, cost_price = ?, selling_price = ?, mrp = ?, stock = ?, low_stock_threshold = ?, units_per_case = ?, image_url = COALESCE(?, image_url), updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `);
 
@@ -628,6 +631,7 @@ app.put('/api/products/:id', sensitiveActionLimiter, requireManagerRole, (req, r
       Number(mrp),
       Number(stock),
       Number(low_stock_threshold),
+      casePack,
       image_url || null,
       id
     );
@@ -691,6 +695,7 @@ app.post('/api/inventory/stock-in', sensitiveActionLimiter, requireManagerRole, 
       UPDATE products 
       SET stock = stock + ?, 
           cost_price = CASE WHEN ? > 0 THEN ? ELSE cost_price END,
+          units_per_case = CASE WHEN ? > 1 THEN ? ELSE units_per_case END,
           updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `);
@@ -716,8 +721,11 @@ app.post('/api/inventory/stock-in', sensitiveActionLimiter, requireManagerRole, 
           ? Number(item.cost_price)
           : currentProd.cost_price;
 
-        updateProductStmt.run(qty, newCost, newCost, prodId);
-        logStmt.run(prodId, qty, newCost, supplier, invoice, note);
+        const casePack = (item.units_per_case && Number(item.units_per_case) > 1) ? Math.round(Number(item.units_per_case)) : 1;
+        updateProductStmt.run(qty, newCost, newCost, casePack, casePack, prodId);
+
+        const itemNote = item.notes ? (note ? `${item.notes} | ${note}` : item.notes) : note;
+        logStmt.run(prodId, qty, newCost, supplier, invoice, itemNote);
 
         const updated = getProductStmt.get(prodId);
         updatedProducts.push(updated);
