@@ -1,12 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { ShoppingCart, FileText, Package, BarChart3, Settings, Store, Clock, Calendar, LogOut, KeyRound, ShieldCheck } from 'lucide-react';
+import { ShoppingCart, FileText, Package, BarChart3, Settings, Store, Clock, Calendar, LogOut } from 'lucide-react';
 
 export default function Navbar({
   activeTab,
   setActiveTab,
   settings,
   onOpenSettings,
-  onOpenPasswords,
   currentUser,
   onLogout
 }) {
@@ -99,30 +98,6 @@ export default function Navbar({
                 </span>
               </div>
             </div>
-
-            {/* Active Role Badge */}
-            <span
-              className={`hidden md:inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-black uppercase tracking-wider border shrink-0 ${
-                isManager
-                  ? 'bg-yellow-400/20 text-yellow-200 border-yellow-400/40'
-                  : 'bg-emerald-950/70 text-emerald-200 border-emerald-700/60'
-              }`}
-            >
-              {isManager && <ShieldCheck className="w-3.5 h-3.5 text-yellow-300" />}
-              <span>{isManager ? 'Admin' : 'Staff'}</span>
-            </span>
-
-            {/* Change Admin & Staff Passwords Quick Button (ONLY for Admin) */}
-            {isManager && (
-              <button
-                onClick={onOpenPasswords}
-                title="Change Admin & Staff Passwords"
-                className="flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-emerald-900/80 hover:bg-emerald-700 text-yellow-200 hover:text-white text-xs sm:text-sm font-bold border border-emerald-700/60 transition-colors shrink-0"
-              >
-                <KeyRound className="w-4 h-4 shrink-0" />
-                <span className="hidden sm:inline">Passwords</span>
-              </button>
-            )}
 
             {/* Store & UPI Settings Gear Button (ONLY rendered for Owner) */}
             {isManager && (
